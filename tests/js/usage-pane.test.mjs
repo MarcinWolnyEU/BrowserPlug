@@ -164,6 +164,29 @@ test('Anthropic: a failed read still says what happened', () => {
   }
 });
 
+test('a read that got no answer advises a browser restart, not a sign-in', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const stalled = { ok: false, stalled: true, error: 'claude.ai did not answer in 15 s' };
+    render({ anthropic: { mode: 'client', usage: stalled, opts: {} } });
+    let c = cardTitled(host, 'Anthropic');
+    assert.equal(pill(c).textContent, 'no answer');
+    assert.match(c.textContent, /claude\.ai did not answer in 15 s\. If claude\.ai opens normally in a tab/);
+    assert.match(c.textContent, /restart the browser/);
+    assert.doesNotMatch(c.textContent, /Sign in/);
+
+    render({ openai: { mode: 'client', opts: {}, usage: {
+      ok: true, stale: true, stalled: true, error: 'chatgpt.com did not answer in 15 s',
+      session: { percent: 42, windowName: '5-hour' },
+    } } });
+    c = cardTitled(host, 'OpenAI');
+    assert.equal(meters(c).length, 1, 'older numbers still draw');
+    assert.match(c.textContent, /Last refresh: chatgpt\.com did not answer in 15 s; .*restart the browser/);
+  } finally {
+    window.close();
+  }
+});
+
 test('OpenAI: the window names come from the payload; a failed read links to chatgpt.com', () => {
   const { window, host, render } = load(DS_PEAK);
   try {
@@ -693,6 +716,46 @@ test('GitHub Copilot: completions as the only capped quota draw one meter', () =
     const c = cardTitled(host, 'GitHub Copilot');
     assert.deepEqual(meters(c).map(x => x.label), ['Code completions']);
     assert.doesNotMatch(c.textContent, /no metered Copilot quota/);
+  } finally {
+    window.close();
+  }
+});
+
+test('Copilot and Mistral: a read that got no answer advises a browser restart, with or without older numbers', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ copilot: { mode: 'tab', opts: {}, rows: [], usage: { ok: false, stalled: true,
+      error: 'github.com did not answer in 15 s' } } });
+    let c = cardTitled(host, 'GitHub Copilot');
+    assert.equal(pill(c).textContent, 'no answer');
+    assert.match(c.textContent, /github\.com did not answer in 15 s\. If github\.com opens normally in a tab/);
+    assert.match(c.textContent, /restart the browser/);
+    assert.doesNotMatch(c.textContent, /Sign in/);
+
+    render({ mistral: { mode: 'tab', opts: {}, usage: { ok: false, stalled: true,
+      error: 'admin.mistral.ai did not answer in 15 s' } } });
+    c = cardTitled(host, 'Mistral AI');
+    assert.equal(pill(c).textContent, 'no answer');
+    assert.match(c.textContent, /admin\.mistral\.ai did not answer in 15 s\. If admin\.mistral\.ai opens normally/);
+    assert.doesNotMatch(c.textContent, /Sign in/);
+
+    render({ copilot: { mode: 'tab', opts: {}, rows: [], usage: Object.assign(copilotUsage(), {
+      stale: true, stalled: true, error: 'github.com did not answer in 15 s' }) } });
+    c = cardTitled(host, 'GitHub Copilot');
+    assert.ok(meters(c).length >= 1, 'older numbers still draw');
+    assert.match(c.textContent, /Last refresh: github\.com did not answer in 15 s; these numbers are the previous reading\. If github\.com opens normally/);
+
+    render({ mistral: { mode: 'tab', opts: {}, usage: Object.assign(mistralUsage(), {
+      stale: true, stalled: true, error: 'admin.mistral.ai did not answer in 15 s' }) } });
+    c = cardTitled(host, 'Mistral AI');
+    assert.ok(meters(c).length >= 1);
+    assert.match(c.textContent, /Last refresh: admin\.mistral\.ai did not answer in 15 s; these numbers are the previous reading\./);
+
+    // an ordinary failed refresh keeps its short note
+    render({ mistral: { mode: 'tab', opts: {}, usage: Object.assign(mistralUsage(), { stale: true, error: 'HTTP 502' }) } });
+    c = cardTitled(host, 'Mistral AI');
+    assert.match(c.textContent, /Last refresh failed; these numbers are the previous reading\./);
+    assert.doesNotMatch(c.textContent, /restart the browser/);
   } finally {
     window.close();
   }

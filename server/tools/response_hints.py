@@ -138,10 +138,16 @@ def no_browser_hint(message: Optional[str]) -> str:
 
 
 def _selector_of(res: Dict[str, Any]) -> Optional[str]:
-    """The CSS selector automation.js `describe()` attached to a step's target."""
+    """What to give `watch` for a step's target: the CSS selector automation.js `describe()`
+    attached, or the ref when the target sits in a shadow root. There the selector is only
+    good inside that root and `watch` would try it in the document first; a ref resolves
+    anywhere."""
     target = res.get("target")
     if not isinstance(target, dict):
         return None
+    if target.get("shadowHost"):
+        ref = target.get("ref")
+        return ref if isinstance(ref, str) and ref.strip() else None
     sel = target.get("selector")
     return sel if isinstance(sel, str) and sel.strip() else None
 
@@ -241,8 +247,8 @@ def _dominant_id_root(elements: Sequence[Dict[str, Any]]) -> Tuple[Optional[str]
     counts: Dict[str, int] = {}
     for el in elements:
         sel = el.get("selector")
-        if not isinstance(sel, str):
-            continue
+        if not isinstance(sel, str) or el.get("shadowHost"):
+            continue   # a selector inside a shadow root names no container of the document
         head = sel.split(" > ", 1)[0].strip()
         if len(head) < 2 or not head.startswith("#"):
             continue
@@ -307,10 +313,119 @@ def frames_hint(frames: Sequence[Any], lead: Optional[str] = None) -> str:
         return ""
     lines = [FRAMES_HEADER]
     for f in subframes:
-        lines.append(f"  frame_id={f['frameId']} {f.get('url', '?')}")
+        lines.append(f"  frame_id={f['frameId']} {' '.join(str(f.get('url', '?')).split())}")
     if lead:
         lines.insert(0, lead)
     return "\n".join(lines)
+
+
+# --- shadow DOM limits ------------------------------------------------------------------
+
+# automation.js walks open shadow roots, and closed ones only when the user has switched that
+# on (Options > Advanced) and the browser lets an extension read them. Every limit that walk
+# has (how deep it nests, how many roots it enters, how many elements it scans, how many a
+# records pass examines) and the one thing it does not do (open a closed root) is reported on
+# the result as `shadowLimits`, a list of {limit, cap, count}. The `closed` line says that
+# content in a closed root is not read and nothing else: not why, and not how to change it. A
+# page can make that line appear by defining an empty custom element, so it must not invite the
+# agent to ask the user to loosen a privacy setting. A page built from web
+# components that hits one reads as a page with fewer controls, and the agent looks for
+# them somewhere else; so each limit is named here, with its value, and with what was not
+# read as a consequence. One line per limit, never a generic "incomplete".
+#
+# `where` is the response the line goes into, and fixes the consequence it states:
+# "snapshot" (elements are missing from the list), "root" (a snapshot whose root was not
+# found), "cards" (a records snapshot that found no cards), "act" (a step's target was not
+# found), "watch" (a click that seemed to change nothing, whose observer could not cover
+# every root), "gone" (a wait for an absence that a limit may have made false) and "read"
+# (the read cache does not watch what was not walked).
+SHADOW_LIMIT_PREFIX = "Shadow DOM limit reached: "
+SHADOW_CLOSED_PREFIX = "Closed shadow roots skipped: "
+# The records budget also cuts a document that has no shadow root at all, so that line does
+# not say "Shadow DOM".
+RECORDS_LIMIT_PREFIX = "Records limit reached: "
+
+_SHADOW_CONSEQUENCE = {
+    "snapshot": "so elements inside {inside} are missing from this snapshot.",
+    "root": "so the root may be inside {inside}.",
+    "cards": "so the cards may be inside {inside}.",
+    "gone": "so the element may still be there, inside {inside}.",
+    "act": "so the target may be inside {inside}.",
+    "watch": "so a change inside {inside} would not have been seen by this click.",
+    "read": ("so changes inside {inside} are not watched, and a repeated read of this "
+             "page can return text up to 120 s old if only they changed."),
+}
+
+
+# What follows a closed-root line. The count is a guess (an empty custom element may be waiting
+# to attach a root, or draw its content some other way), so a snapshot says "may be missing".
+_SHADOW_CLOSED_CONSEQUENCE = dict(_SHADOW_CONSEQUENCE, snapshot=(
+    "so elements inside {inside} may be missing from this snapshot."))
+
+
+def _whole(value: Any) -> int:
+    """`value` as a non-negative int, 0 for anything else (a bool is not a count)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _roots(n: int) -> str:
+    return "1 root" if n == 1 else f"{n} roots"
+
+
+def shadow_limit_notes(limits: Any, where: str) -> List[str]:
+    """The lines for the shadow DOM limits a call hit, in the order given; [] for none.
+
+    Each names which limit it was, the value that was exceeded, and that what lies beyond
+    it was not read. For depth and roots the count is a floor: a root that was not entered
+    cannot say how many more it holds, so the line says "at least".
+    """
+    if not isinstance(limits, list):
+        return []
+    tail = _SHADOW_CONSEQUENCE.get(where, _SHADOW_CONSEQUENCE["snapshot"])
+    notes: List[str] = []
+    for lim in limits:
+        if not isinstance(lim, dict):
+            continue
+        name = lim.get("limit")
+        cap = _whole(lim.get("cap"))
+        n = _whole(lim.get("count"))
+        them = "it" if n == 1 else "them"
+        if name == "roots":
+            further = "1 further root was" if n == 1 else f"{n} further roots were"
+            notes.append(f"{SHADOW_LIMIT_PREFIX}{cap} shadow roots walked (cap {cap}); at least "
+                         f"{further} not read, "
+                         + tail.format(inside=them))
+        elif name == "depth":
+            notes.append(f"{SHADOW_LIMIT_PREFIX}shadow roots nested more than {cap} levels deep "
+                         f"were not read (cap {cap}); at least {_roots(n)} "
+                         f"{'is' if n == 1 else 'are'} out of reach, "
+                         + tail.format(inside=them))
+        elif name == "scan":
+            notes.append(f"{SHADOW_LIMIT_PREFIX}{cap} elements scanned for shadow roots "
+                         f"(cap {cap}); the rest of the page was not scanned, "
+                         + tail.format(inside="a shadow root there"))
+        elif name == "records":
+            # the document itself, past the budget: no shadow root is involved
+            notes.append(f"{RECORDS_LIMIT_PREFIX}{cap} elements examined for repeated cards "
+                         f"(cap {cap}); "
+                         + ("the rest of the page was not examined, so the cards may be past it."
+                            if where == "cards"
+                            else f"card lists that start past element {cap} were not considered."))
+        elif name == "records-shadow":
+            notes.append(f"{SHADOW_LIMIT_PREFIX}{cap} elements examined for repeated cards "
+                         f"(cap {cap}); shadow roots the budget had no room for were not read, "
+                         + ("so the cards may be inside them." if where == "cards"
+                            else "so card lists inside them were not considered."))
+        elif name == "closed":
+            what = ("1 custom element may hold a closed shadow root, which is" if n == 1
+                    else f"{n} custom elements may hold closed shadow roots, which are")
+            notes.append(f"{SHADOW_CLOSED_PREFIX}{what} not read; "
+                         + _SHADOW_CLOSED_CONSEQUENCE.get(where, tail).format(inside=them))
+        elif isinstance(name, str) and name:
+            # the name comes from the extension, not from a page; it is still one word on one line
+            name = " ".join(name.split())
+            notes.append(f"{SHADOW_LIMIT_PREFIX}{name} (cap {cap}); content beyond it was not read.")
+    return notes
 
 
 # --- a call without the url it needs ---------------------------------------------

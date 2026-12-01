@@ -20,7 +20,17 @@ Brave) and the BrowserPlug server that runs on your own machine.
 BrowserPlug lets an AI tool drive the browser you are already signed in to, so its reach is
 wide. On a tool call from your MCP client, the extension can:
 
-- read the text, HTML and article content of any tab, and list tabs with URLs and titles;
+- read the text, HTML and article content of any tab, and list tabs with URLs and titles.
+  Snapshots and click targets include what sits inside open shadow DOM. Closed shadow roots are
+  not read unless you turn on "Read closed shadow roots" in Options ▸ Advanced; it is off by
+  default and applies to that browser only (it is not synced). Firefox and Chromium both let an
+  extension read a closed root, and that reaches past the page's own components: a password
+  manager or autofill extension draws its overlay in a closed root of its own, so with the
+  setting on its text (account emails, for example) and controls can appear in a snapshot and
+  reach your agent. The setting covers closed roots and the snapshot, act, wait and read tools,
+  nothing more: an overlay drawn in an open shadow root is always read, `page_screenshot` shows
+  overlay pixels whatever the setting, and `page_eval` runs whatever code your agent supplies
+  (in Firefox that code can read closed roots itself);
 - take screenshots, navigate, click, type into forms and select options;
 - record a page's network requests (method, URL, status, timing, headers) and, when a capture
   is armed, response bodies;

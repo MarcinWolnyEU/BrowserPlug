@@ -20,7 +20,7 @@ from server.tools.eval_hints import (arrow_iife_hint, http_only_cookie_note,
                                      top_level_return_hint)
 
 from server.tools.response_hints import (FRAMES_LEAD_EMPTY_READ, FRAMES_LEAD_NO_MATCH, frame_id_hint,
-                                         frames_hint, snapshot_root_hint)
+                                         frames_hint, shadow_limit_notes, snapshot_root_hint)
 
 from server.tools.tool_outcome import degrade, fail, invalid
 
@@ -29,8 +29,8 @@ from server.tools.challenge import challenge_note
 from server.tools.validation import act_steps_error, enum_value, read_window
 from server.tools.browser_calls import BrowserCalls
 from server.tools.formatting import (content_changed_note, empty_read_diagnosis, fmt_element,
-                                     fmt_records, page_state_warning, screenshot_warning,
-                                     thin_read_note, unpainted_capture_cause)
+                                     clean_strings, fmt_records, one_line, page_state_warning,
+                                     screenshot_warning, thin_read_note, unpainted_capture_cause)
 from server.tools.predefined_script import run_predefined_script
 
 
@@ -73,9 +73,29 @@ def act_target_matched_nothing(r: Dict[str, Any]) -> bool:
                for res in (r.get("results") or []))
 
 
+def act_shadow_limits(r: Dict[str, Any]) -> Any:
+    """The shadow DOM limits the extension hit, as reported by the first step that came up
+    empty: a target or a `within` scope that matched nothing, or a wait that timed out
+    without ever finding its selector. A step that found what it wanted says nothing of
+    them; it did not need what the walk gave up on."""
+    for res in r.get("results") or []:
+        if not isinstance(res, dict) or res.get("ok") is not False or not res.get("shadowLimits"):
+            continue
+        err = res.get("error")
+        came_up_empty = (err in _NO_MATCH_ERRORS
+                         or (isinstance(err, str) and err.startswith("scope not found"))
+                         or (res.get("timedOut") and not res.get("matchCount")))
+        if came_up_empty:
+            return res.get("shadowLimits")
+    return None
+
+
 def render_read_header(r: Dict[str, Any], offset: int,
                        tab_id: Optional[int] = None) -> Tuple[str, Optional[str]]:
     """The header lines of a page_read result and the page-state warning (or None)."""
+    # the title, site, author and date come out of the page's own tags; the body in `content` is
+    # what the page said and keeps its lines
+    r = clean_strings(r, keep=("content",))
     header = f"{r.get('title') or 'untitled'} — {r.get('url', '?')}"
     meta_bits = []
     for k in ("site", "author", "published"):
@@ -110,6 +130,10 @@ def render_read_header(r: Dict[str, Any], offset: int,
     out = header + "\n" + " | ".join(meta_bits)
     if warn:
         out += f"\nWARNING: {warn}"
+    # The read cache watches shadow roots for changes; one it could not watch is named.
+    for note in shadow_limit_notes(r.get("shadowLimits"), "read"):
+        out += "\n" + note
+        degrade("shadow_limit", tool="page_read", detail=note)
     out += challenge_note(r.get("url"), r.get("title"))
     return out, warn
 
@@ -218,9 +242,43 @@ def make_page_read_tool(calls: BrowserCalls, navigate_fn: Callable[..., Any]
     return page_read
 
 
+def _group_host(g: Dict[str, Any]) -> str:
+    """` in-shadow-of=<host>` for a forms-mode group inside a shadow root, else "". Two copies
+    of one component are two groups of the same name, and the host is what tells them apart."""
+    host = g.get("shadowHost")
+    return f" in-shadow-of={one_line(host)}" if host else ""
+
+
+# Said once when a snapshot lists an element inside a shadow root. fmt_element prints no
+# `sel=` for such an element, because a selector is run in the document first: a short one
+# such as `button` would reach the page's own button, and a small model reads `sel=` as the
+# thing to pass. The ref names the element exactly.
+SHADOW_ELEMENT_NOTE = ("NOTE: in-shadow-of=<host> marks an element inside that host's shadow root: "
+                       "target it by its ref; a selector would be tried in the document first. "
+                       "<host> is a selector for the host, or its ref (e12) when no selector finds "
+                       "that host alone, such as one of two copies of a component; pass either as "
+                       "root or within.")
+
+
+def snapshot_failure_where(r: Dict[str, Any]) -> Optional[str]:
+    """Which consequence a shadow DOM limit line carries on a failed snapshot, or None when
+    the failure is not one that missing content could explain (a malformed selector is not).
+    A root that matched nothing may be inside what was not read; so may the cards a records
+    snapshot could not find."""
+    error = str(r.get("error", ""))
+    if error.startswith("root not found"):
+        return "root"
+    if error.startswith("invalid item_selector"):
+        return None   # the selector is malformed: no unread content changes that
+    if r.get("mode") == "records":
+        return "cards"
+    return None
+
+
 def format_snapshot(r: Dict[str, Any], max_elements: int,
                     tab_id: Optional[int] = None) -> List[str]:
     """The lines of a page_snapshot result (interactive, forms or records mode)."""
+    r = clean_strings(r)   # every name, label, value, title and url in it was chosen by the page
     ps = r.get("pageState") or {}
     lines = [f"Page: {ps.get('title', '?')} — {ps.get('url', '?')}"]
     warn = page_state_warning(ps, tab_id)
@@ -233,36 +291,43 @@ def format_snapshot(r: Dict[str, Any], max_elements: int,
     if r.get("mode") == "records":
         lines.extend(fmt_records(r))
     elif r.get("mode") == "forms":
+        # Every string below was chosen by the page, so each goes through one_line.
         for g in r.get("radioGroups", []):
-            sel = ", ".join(g.get("selected") or []) or "none"
-            lines.append(f"Radio group \"{g['name']}\" (selected: {sel}):")
+            sel = one_line(", ".join(str(x) for x in (g.get("selected") or []))) or "none"
+            lines.append(f"Radio group \"{one_line(g['name'])}\"{_group_host(g)} (selected: {sel}):")
             for o in g.get("options", []):
                 mark = "(x)" if o.get("checked") else "( )"
                 dis = "" if o.get("enabled", True) else " [disabled]"
-                lines.append(f"  {mark} {o['ref']} value={o.get('value')} \"{o.get('label', '')}\"{dis}")
+                lines.append(f"  {mark} {one_line(o['ref'])} value={one_line(o.get('value'))} "
+                             f"\"{one_line(o.get('label', ''))}\"{dis}")
         for g in r.get("checkboxGroups", []):
-            lines.append(f"Checkboxes \"{g['name']}\":")
+            lines.append(f"Checkboxes \"{one_line(g['name'])}\"{_group_host(g)}:")
             for o in g.get("options", []):
                 mark = "[x]" if o.get("checked") else "[ ]"
                 dis = "" if o.get("enabled", True) else " [disabled]"
-                lines.append(f"  {mark} {o['ref']} value={o.get('value')} \"{o.get('label', '')}\"{dis}")
+                lines.append(f"  {mark} {one_line(o['ref'])} value={one_line(o.get('value'))} "
+                             f"\"{one_line(o.get('label', ''))}\"{dis}")
         if r.get("inputs"):
             lines.append("Inputs:")
             for i in r["inputs"]:
                 req = " [required]" if i.get("required") else ""
                 dis = "" if i.get("enabled", True) else " [disabled]"
-                lines.append(f"  {i['ref']} {i.get('type', 'text')} \"{i.get('label', '')}\" value=\"{i.get('value', '')}\"{req}{dis}")
+                ro = " [readonly]" if i.get("readonly") else ""
+                lines.append(f"  {one_line(i['ref'])} {one_line(i.get('type', 'text'))} "
+                             f"\"{one_line(i.get('label', ''))}\" value=\"{one_line(i.get('value', ''))}\""
+                             f"{req}{dis}{ro}")
         if r.get("selects"):
             lines.append("Selects:")
             for s in r["selects"]:
                 dis = "" if s.get("enabled", True) else " [disabled]"
-                opts = ", ".join(s.get("options", [])[:15])
-                lines.append(f"  {s['ref']} \"{s.get('label', '')}\" selected={s.get('selected')}{dis} options: {opts}")
+                opts = one_line(", ".join(str(o) for o in s.get("options", [])[:15]))
+                lines.append(f"  {one_line(s['ref'])} \"{one_line(s.get('label', ''))}\" "
+                             f"selected={one_line(s.get('selected'))}{dis} options: {opts}")
         if r.get("buttons"):
             lines.append("Buttons:")
             for b in r["buttons"]:
                 dis = " [disabled]" if not b.get("enabled", True) else ""
-                lines.append(f"  {b['ref']} \"{b.get('label', '')}\"{dis}")
+                lines.append(f"  {one_line(b['ref'])} \"{one_line(b.get('label', ''))}\"{dis}")
     else:
         count = r.get("count", 0)
         bits = [f"{count} elements"]
@@ -290,6 +355,15 @@ def format_snapshot(r: Dict[str, Any], max_elements: int,
             lines.append(f"  ({hint})")
         for el in r.get("elements", []):
             lines.append(fmt_element(el))
+        if any(isinstance(el, dict) and el.get("shadowHost") for el in r.get("elements", [])):
+            lines.append(SHADOW_ELEMENT_NOTE)
+    for limit in (r.get("shadowLimits") if isinstance(r.get("shadowLimits"), list) else []):
+        for note in shadow_limit_notes([limit], "snapshot"):
+            lines.append(note)
+            # A records limit says what the pass did not consider; the group it returned came
+            # from before the cut and is whole, so it is no loss to the result.
+            if not (isinstance(limit, dict) and limit.get("limit") in ("records", "records-shadow")):
+                degrade("shadow_limit", tool="page_snapshot", detail=note)
     return lines
 
 
@@ -331,7 +405,12 @@ def make_page_snapshot_tool(calls: BrowserCalls) -> Callable[..., Any]:
             return fail(f"Error taking snapshot: {err}{frame_id_hint(err, tab_id, frame_id)}")
         r = response["data"]
         if not r.get("ok"):
-            err = str(r.get("error", "unknown error"))
+            err = one_line(r.get("error", "unknown error"))
+            # What matched nothing may sit in a part of the page the walk did not read.
+            where = snapshot_failure_where(r)
+            if where:
+                for note in shadow_limit_notes(r.get("shadowLimits"), where):
+                    err += "\n" + note
             return fail(f"Error taking snapshot: {err}{frame_id_hint(err, tab_id, frame_id)}")
         lines = format_snapshot(r, max_elements, tab_id)
 
@@ -347,7 +426,7 @@ def make_page_snapshot_tool(calls: BrowserCalls) -> Callable[..., Any]:
                 if subframes:
                     lines.append("Frames (pass frame_id to page_* tools to reach inside):")
                     for f in subframes:
-                        lines.append(f"  frame_id={f['frameId']} {f.get('url', '?')}")
+                        lines.append(f"  frame_id={f['frameId']} {one_line(f.get('url', '?'))}")
                     ps = r.get("pageState") or {}
                     wall = challenge_note(ps.get("url"), ps.get("title"), [f.get("url") for f in subframes], indent="")
                     if wall and wall not in lines:
@@ -392,6 +471,11 @@ def make_page_act_tool(calls: BrowserCalls) -> Callable[..., Any]:
             fhint = await frames_block(calls, tab_id, FRAMES_LEAD_NO_MATCH)
             if fhint:
                 out += "\n" + fhint
+        # The same step may have missed its target because the walk hit a shadow DOM limit.
+        # Each limit is named once, and only for a step that found nothing.
+        for note in shadow_limit_notes(act_shadow_limits(r), "act"):
+            out += "\n" + note
+            degrade("shadow_limit", tool="page_act", detail=note)
         # Nothing worked at all is a FAILURE; some-but-not-all is a degraded
         # success, which must stay a success so the per-step detail still reaches the
         # agent as a normal result.

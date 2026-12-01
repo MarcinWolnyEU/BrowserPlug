@@ -9,9 +9,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from pydantic import BaseModel, Field, model_validator
 
-from server.tools.response_hints import check_instead_of_click_hint, watch_hint
+from server.tools.response_hints import check_instead_of_click_hint, shadow_limit_notes, watch_hint
 
-from server.tools.formatting import compact, digest_suffix, fmt_ms, page_state_warning
+from server.tools.formatting import clean_strings, compact, digest_suffix, fmt_ms, page_state_warning
 from server.tools.validation import MAX_TIMEOUT_MS
 
 
@@ -147,9 +147,20 @@ def _navigated_timeout(res: Any) -> bool:
             and res.get("stepAction") != "wait")
 
 
+def _sent_gone(step_dicts: List[Dict[str, Any]], index: Any) -> bool:
+    """Whether step `index` of the batch that was sent asked to wait for an absence."""
+    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(step_dicts):
+        return False
+    step = step_dicts[index]
+    return isinstance(step, dict) and bool(step.get("gone"))
+
+
 def format_act_result(r: Dict[str, Any], step_dicts: List[Dict[str, Any]]
                       ) -> Tuple[str, int, int]:
     """(report text, completed steps, total steps) for a `content.act` response."""
+    # Names, labels, values, urls, titles and the errors that quote them were all chosen by the
+    # page; each one becomes one line here, once, before any is printed.
+    r = clean_strings(r)
     head = ("OK" if r.get("ok") else "FAILED")
     lines = [f"{head}: {r.get('completedSteps', 0)}/{r.get('totalSteps', len(step_dicts))} steps completed"]
     if r.get("batchTimedOut"):
@@ -314,6 +325,16 @@ def format_act_result(r: Dict[str, Any], step_dicts: List[Dict[str, Any]]
             if res.get("urlAfter") and res.get("urlChanged"):
                 bits.append(f"now at {res['urlAfter']}")
             lines.append(f"Step {i} {kind}: ok" + (f" — {'; '.join(b for b in bits if b)}" if any(bits) else ""))
+            if kind == "wait" and _sent_gone(step_dicts, i):
+                # An absence found while a limit was hit may be false: the element can be in
+                # what the walk did not read.
+                for note in shadow_limit_notes(res.get("shadowLimits"), "gone"):
+                    lines.append("  " + note)
+            if kind == "click" and not res.get("domChanged") and not res.get("urlChanged"):
+                # "NO visible effect" is only as good as the observer behind it, and that
+                # one could not cover every shadow root: say which limit stopped it.
+                for note in shadow_limit_notes(res.get("shadowLimits"), "watch"):
+                    lines.append("  " + note)
             suffix = digest_suffix(res)
             if suffix:
                 lines.append(suffix.strip("\n"))

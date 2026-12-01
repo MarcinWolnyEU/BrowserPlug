@@ -21,8 +21,9 @@ from server.tools.browser_calls import BrowserCalls, proxy_error
 from server.tools import browser_proxy, tor_proxy
 from server.tools.response_hints import missing_url_text
 from server.tools.validation import enum_value, positive_ms, read_window
-from server.tools.formatting import (content_changed_note, digest_suffix, empty_read_diagnosis,
-                                     fmt_ms, fmt_records, service_workers_suffix, thin_read_note)
+from server.tools.formatting import (clean_strings, content_changed_note, digest_suffix,
+                                     empty_read_diagnosis, fmt_ms, fmt_records,
+                                     service_workers_suffix, thin_read_note)
 
 
 async def read_after_navigation(calls: BrowserCalls, nav: Dict[str, Any], read: str, *,
@@ -152,6 +153,7 @@ def navigation_failure(r: Dict[str, Any], text: str) -> bool:
 def render_navigation(r: Dict[str, Any], *, action: str, url: Optional[str],
                       tab_id: Optional[int], wait: str) -> str:
     """The one-paragraph report of a finished navigation (`navigation.navigate` data)."""
+    r = clean_strings(r)   # the page's title, the urls it redirected through and its console errors
     verb = {"goto": "Navigated", "back": "Went back", "forward": "Went forward",
             "reload": "Reloaded"}.get(action, action)
     where = f"tab {r.get('tabId', tab_id if tab_id is not None else '?')}"

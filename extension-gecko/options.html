@@ -1984,6 +1984,38 @@
                     </div>
                 </div>
 
+                <!-- Closed shadow roots -->
+                <div class="card">
+                    <div class="card-head">
+                        <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                        </svg>
+                        <h2>Closed shadow roots</h2>
+                    </div>
+                    <p class="card-desc">
+                        A web component can keep its content in a <em>closed</em> shadow root. By default
+                        BrowserPlug reads open ones only, and tells the agent when a page looks like it
+                        has a closed one.
+                    </p>
+
+                    <div class="field">
+                        <label class="checkbox-label" for="readClosedShadowRoots">
+                            <input type="checkbox" id="readClosedShadowRoots">
+                            Read closed shadow roots
+                        </label>
+                        <div class="help-text">
+                            Other browser extensions draw their overlays in closed shadow roots: a password
+                            manager's account suggestions, for example. With this on, their text (account
+                            emails and the like) and their buttons can reach the AI agent through
+                            page_snapshot, page_act, waits and page_read. The switch covers closed roots
+                            only. Overlays drawn in open shadow roots are always read, page_screenshot shows
+                            overlay pixels whatever the setting, and page_eval runs any code the agent sends
+                            (in Firefox that code can read closed roots itself). Off by default. It applies
+                            to this browser only and is not synced.
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Provider-specific settings -->
 
                 <div class="card">
@@ -2397,6 +2429,7 @@
     <script src="vendor/mistral-view.js"></script>
     <script src="body-censor.js"></script>
     <script src="censor-panel.js"></script>
+    <script src="closed-roots.js"></script>
     <script src="options.js"></script>
     <script src="wan-diagnosis.js"></script>
 </body>

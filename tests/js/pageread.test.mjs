@@ -32,7 +32,7 @@ const BG_SRC = fs.readFileSync(
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);
 
-function loadRead() {
+function loadRead({ closedRoots = false } = {}) {
   const start = BG_SRC.indexOf('// ---- content.read window + diagnostics');
   const end = BG_SRC.indexOf('// ---- content.act step deadline', start);
   assert.ok(start >= 0 && end > start,
@@ -45,7 +45,9 @@ function loadRead() {
   // run says needsDefuddle, and the LAST captured code is the second run, the one that
   // lands on the extraction-failure branch when the bundle did not take.
   // eslint-disable-next-line no-new-func
-  const factory = new Function(`
+  const factory = new Function('__closed', `
+    // The user's switch for closed shadow roots; the product reads it from storage.local.
+    const readClosedRoots = async () => __closed;
     const PAGE_STATE_FN = 'function __fxPageState(){ return { painted: true, readyState: "complete" }; }';
     const captured = [];
     const files = [];
@@ -64,7 +66,7 @@ function loadRead() {
     return { runContentRead, readWindowParams, READ_THIN_CHARS, captured, files,
              setDefuddleMissing: (v) => { defuddleMissing = v; } };
   `);
-  return factory();
+  return factory(closedRoots);
 }
 
 // Build the driver code string the extension would inject, then RUN it in jsdom.
@@ -276,7 +278,8 @@ test('text and html reads never ask for the bundle', async () => {
 // Several reads against ONE jsdom document, the way an agent pages through a tab. A fake
 // Defuddle counts its parses; the cache lives in the page, so it is the page that is kept.
 
-function openPage(html, { withDefuddle = true, mutateWhileParsing = false } = {}) {
+function openPage(html, { withDefuddle = true, mutateWhileParsing = false, closedRoots = false } = {}) {
+  let closed = closedRoots;
   const dom = new JSDOM(html, { url: 'http://localhost/article', runScripts: 'outside-only' });
   Object.defineProperty(dom.window.HTMLElement.prototype, 'innerText', {
     get() { return this.textContent; }, configurable: true,
@@ -295,7 +298,7 @@ function openPage(html, { withDefuddle = true, mutateWhileParsing = false } = {}
   // prepare() builds the driver and returns a function that runs it, so a test can change
   // the page and read it in one task, before the observer's callback runs.
   const prepare = async (data) => {
-    const m = loadRead();
+    const m = loadRead({ closedRoots: closed });
     m.setDefuddleMissing(!withDefuddle);
     await m.runContentRead(1, data);
     const code = m.captured[m.captured.length - 1];
@@ -303,6 +306,7 @@ function openPage(html, { withDefuddle = true, mutateWhileParsing = false } = {}
   };
   return {
     dom,
+    setClosedRoots: (v) => { closed = v; },
     parses: () => parses,
     prepare,
     async read(data) { return (await prepare(data))(); },
@@ -567,4 +571,229 @@ test('a script Defuddle could read, or one between elements, drops a markdown en
     await settleObservers();
     assert.equal((await page.read({ format: 'markdown', maxChars: 1000 })).cached, undefined, name);
   }
+});
+
+// ---- shadow roots ------------------------------------------------------------------------
+// A MutationObserver on the document does not see inside a shadow root. The cache observes
+// each root it can find when it starts watching, notices on a hit that a root has appeared
+// since, and says which limit it hit when it could not cover them all.
+
+const WITH_HOST = bodyOf('<p id="a">' + LONG + '</p><div id="host"></div>');
+const attachRoot = (page, hostId, html, mode = 'open') => {
+  const host = page.dom.window.document.getElementById(hostId);
+  const root = host.attachShadow({ mode });
+  root.innerHTML = html;
+  return root;
+};
+const limitsOf = (r) => JSON.parse(JSON.stringify(r.shadowLimits || null));
+
+test('a change inside an open shadow root drops the entry the document observer would have missed', async () => {
+  const page = openPage(WITH_HOST);
+  const root = attachRoot(page, 'host', '<p id="in">first</p>');
+  await page.read({ format: 'markdown', maxChars: 1000 });
+  await settleObservers();
+  assert.equal((await page.read({ format: 'markdown', maxChars: 1000 })).cached, true,
+    'an untouched page is still served from the cache');
+  root.getElementById('in').textContent = 'second';
+  await settleObservers();
+  const again = await page.read({ format: 'markdown', maxChars: 1000 });
+  assert.equal(again.cached, undefined, 'the text changed inside the root, so it is extracted again');
+  assert.equal(page.parses(), 2);
+});
+
+test('a change inside a root nested in another root drops the entry too', async () => {
+  const page = openPage(WITH_HOST);
+  const outer = attachRoot(page, 'host', '<div id="inner-host"></div>');
+  const inner = outer.getElementById('inner-host').attachShadow({ mode: 'open' });
+  inner.innerHTML = '<span id="deep">one</span>';
+  await page.read({ format: 'markdown', maxChars: 1000 });
+  await settleObservers();
+  inner.getElementById('deep').setAttribute('class', 'changed');
+  await settleObservers();
+  assert.equal((await page.read({ format: 'markdown', maxChars: 1000 })).cached, undefined);
+});
+
+test('a root attached after the entry was made is noticed on the next hit', async () => {
+  // attachShadow raises no record on the document, and nothing observes a root that did not
+  // exist when the cache started watching: the hit has to count the roots again.
+  const page = openPage(WITH_HOST);
+  await page.read({ format: 'markdown', maxChars: 1000 });
+  await settleObservers();
+  assert.equal((await page.read({ format: 'markdown', maxChars: 1000 })).cached, true);
+  attachRoot(page, 'host', '<p>late content</p>');
+  await settleObservers();
+  const after = await page.read({ format: 'markdown', maxChars: 1000 });
+  assert.equal(after.cached, undefined, 'the page gained a root, so it is not the page that was cached');
+  assert.equal(page.parses(), 2);
+  assert.equal((await page.read({ format: 'markdown', maxChars: 1000 })).cached, true,
+    'and the new root is watched from then on');
+});
+
+test('the text path watches roots the same way', async () => {
+  const page = openPage(WITH_HOST, { withDefuddle: false });
+  const root = attachRoot(page, 'host', '<p id="in">first</p>');
+  await page.read({ format: 'text', maxChars: 500 });
+  await settleObservers();
+  assert.equal((await page.read({ format: 'text', maxChars: 500 })).cached, true);
+  root.getElementById('in').textContent = 'second';
+  await settleObservers();
+  assert.equal((await page.read({ format: 'text', maxChars: 500 })).cached, undefined);
+});
+
+test('a read that hit no shadow DOM limit reports none', async () => {
+  const page = openPage(WITH_HOST, { withDefuddle: false });
+  attachRoot(page, 'host', '<p>fine</p>');
+  const r = await page.read({ format: 'text', maxChars: 500 });
+  assert.equal(r.shadowLimits, undefined);
+});
+
+// Each limit the walk has, hit once, read back by name. The values are the toolkit's
+// (automation.js): 10 levels, 1000 roots, 100000 elements scanned.
+test('the depth limit: roots nested past it are not watched, and the read says so', async () => {
+  const page = openPage(WITH_HOST, { withDefuddle: false });
+  let root = attachRoot(page, 'host', '<div id="next"></div>');
+  for (let i = 1; i < 12; i++) {
+    const next = root.getElementById('next');
+    root = next.attachShadow({ mode: 'open' });
+    root.innerHTML = '<div id="next"></div>';
+  }
+  const r = await page.read({ format: 'text', maxChars: 500 });
+  assert.deepEqual(limitsOf(r), [{ limit: 'depth', cap: 10, count: 1 }]);
+});
+
+test('the roots limit: roots past the count are not watched, and the read counts them', async () => {
+  const page = openPage(WITH_HOST, { withDefuddle: false });
+  const doc = page.dom.window.document;
+  for (let i = 0; i < 1005; i++) {
+    const h = doc.createElement('div');
+    doc.body.appendChild(h);
+    h.attachShadow({ mode: 'open' }).innerHTML = '<i></i>';
+  }
+  const r = await page.read({ format: 'text', maxChars: 500 });
+  assert.deepEqual(limitsOf(r), [{ limit: 'roots', cap: 1000, count: 5 }]);
+});
+
+test('the scan limit: a document longer than the element budget is not scanned to its end', async () => {
+  const page = openPage(WITH_HOST, { withDefuddle: false });
+  const doc = page.dom.window.document;
+  const frag = doc.createDocumentFragment();
+  for (let i = 0; i < 100010; i++) frag.appendChild(doc.createElement('i'));
+  doc.body.appendChild(frag);
+  const late = doc.createElement('div');
+  doc.body.appendChild(late);
+  late.attachShadow({ mode: 'open' }).innerHTML = '<p>never scanned</p>';
+  const r = await page.read({ format: 'text', maxChars: 500 });
+  assert.deepEqual(limitsOf(r), [{ limit: 'scan', cap: 100000 }]);
+});
+
+test('the limits ride a markdown read as they ride a text read', async () => {
+  const page = openPage(WITH_HOST);
+  const doc = page.dom.window.document;
+  for (let i = 0; i < 1002; i++) {
+    const h = doc.createElement('div');
+    doc.body.appendChild(h);
+    h.attachShadow({ mode: 'open' });
+  }
+  const r = await page.read({ format: 'markdown', maxChars: 500 });
+  assert.deepEqual(limitsOf(r), [{ limit: 'roots', cap: 1000, count: 2 }]);
+  const hit = await page.read({ format: 'markdown', maxChars: 500 });
+  assert.equal(hit.cached, true, 'the entry stands: it is the watch that fell short, not the page that changed');
+  assert.deepEqual(limitsOf(hit), [{ limit: 'roots', cap: 1000, count: 2 }], 'and a cached read still says so');
+});
+
+test('a closed root is watched through openOrClosedShadowRoot, which Firefox gives an extension, when the user allows it', async () => {
+  const page = openPage(WITH_HOST, { closedRoots: true });
+  const win = page.dom.window;
+  const kept = new WeakMap();
+  const attach = win.Element.prototype.attachShadow;
+  win.Element.prototype.attachShadow = function (init) { const r = attach.call(this, init); kept.set(this, r); return r; };
+  Object.defineProperty(win.Element.prototype, 'openOrClosedShadowRoot', {
+    get() { return kept.get(this) || null; }, configurable: true,
+  });
+  const root = attachRoot(page, 'host', '<p id="in">first</p>', 'closed');
+  assert.equal(win.document.getElementById('host').shadowRoot, null, 'closed: the page cannot see it either');
+  await page.read({ format: 'markdown', maxChars: 1000 });
+  await settleObservers();
+  root.getElementById('in').textContent = 'second';
+  await settleObservers();
+  assert.equal((await page.read({ format: 'markdown', maxChars: 1000 })).cached, undefined);
+});
+
+test('closed roots are not watched unless the user allows it, and a read is not served under the other setting (Firefox)', async () => {
+  const page = openPage(WITH_HOST);
+  const win = page.dom.window;
+  const kept = new WeakMap();
+  const attach = win.Element.prototype.attachShadow;
+  win.Element.prototype.attachShadow = function (init) { const r = attach.call(this, init); kept.set(this, r); return r; };
+  Object.defineProperty(win.Element.prototype, 'openOrClosedShadowRoot', {
+    get() { return kept.get(this) || null; }, configurable: true,
+  });
+  const root = attachRoot(page, 'host', '<p id="in">first</p>', 'closed');
+  const read = () => page.read({ format: 'markdown', maxChars: 1000 });
+  assert.equal((await read()).cached, undefined);
+  await settleObservers();
+  root.getElementById('in').textContent = 'second';
+  await settleObservers();
+  assert.equal((await read()).cached, true, 'switch off: nothing in a closed root is watched, so its change drops nothing');
+  page.setClosedRoots(true);
+  assert.equal((await read()).cached, undefined, 'switched on: the entry made without it is not served');
+  assert.equal((await read()).cached, true, 'and the new one is');
+  await settleObservers();
+  root.getElementById('in').textContent = 'third';
+  await settleObservers();
+  assert.equal((await read()).cached, undefined, 'now a change in the closed root is seen');
+  assert.equal((await read()).cached, true);
+  page.setClosedRoots(false);
+  assert.equal((await read()).cached, undefined, 'switched off again: an entry made with it on is not served');
+  assert.equal(page.parses(), 4);
+});
+
+test('a page naming a form control openOrClosedShadowRoot does not stop the cache from watching', async () => {
+  // Chromium has no such property, so a cache that read the instance's would fail every
+  // write quietly on a page that answers it with a control (or a list of two).
+  const page = openPage(WITH_HOST);
+  const doc = page.dom.window.document;
+  const root = attachRoot(page, 'host', '<p id="in">first</p>');
+  const stuff = doc.querySelectorAll('p');
+  for (const el of [doc.getElementById('a'), doc.getElementById('host')]) {
+    Object.defineProperty(el, 'openOrClosedShadowRoot', { value: stuff, configurable: true });
+  }
+  await page.read({ format: 'markdown', maxChars: 1000 });
+  await settleObservers();
+  assert.equal((await page.read({ format: 'markdown', maxChars: 1000 })).cached, true,
+    'the entry was made and kept');
+  root.getElementById('in').textContent = 'second';
+  await settleObservers();
+  assert.equal((await page.read({ format: 'markdown', maxChars: 1000 })).cached, undefined,
+    'and the real root is still the one that is watched');
+});
+
+test('the cache walk asks only elements a root can be attached to', async () => {
+  // chrome.dom costs about 8 microseconds a call, and a hit makes the walk again
+  const page = openPage(bodyOf('<p id="a">' + LONG + '</p><div id="host"></div><button>b</button><a href="#">a</a>'
+    + '<ul><li>one</li></ul><span></span><x-c></x-c>'), { withDefuddle: false });
+  const win = page.dom.window;
+  const asked = {};
+  const d = Object.getOwnPropertyDescriptor(win.Element.prototype, 'shadowRoot');
+  Object.defineProperty(win.Element.prototype, 'shadowRoot', {
+    configurable: true,
+    get() { asked[this.localName] = (asked[this.localName] || 0) + 1; return d.get.call(this); },
+  });
+  attachRoot(page, 'host', '<p id="in">first</p>');
+  for (const k of Object.keys(asked)) delete asked[k];
+  await page.read({ format: 'text', maxChars: 500 });
+  for (const name of ['button', 'a', 'ul', 'li', 'head', 'html']) {
+    assert.equal(asked[name], undefined, `${name} cannot host a root and was asked`);
+  }
+  for (const name of ['div', 'p', 'span', 'x-c']) assert.ok(asked[name] > 0, `${name} can host a root`);
+});
+
+test('the cache still watches a root on any element the platform allows one on', async () => {
+  const page = openPage(bodyOf('<section id="s"></section><nav id="n"></nav><x-w id="w"></x-w>'), { withDefuddle: false });
+  const roots = ['s', 'n', 'w'].map(id => attachRoot(page, id, '<p id="in">first</p>'));
+  await page.read({ format: 'text', maxChars: 500 });
+  await settleObservers();
+  roots[1].getElementById('in').textContent = 'second';
+  await settleObservers();
+  assert.equal((await page.read({ format: 'text', maxChars: 500 })).cached, undefined);
 });

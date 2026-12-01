@@ -50,11 +50,17 @@
   const SIGNED_OUT = 'not signed in to chat.mistral.ai';
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const JSON_GET = { credentials: 'include', headers: { accept: 'application/json' } };
+  // Each request gives up after REQUEST_TIMEOUT_MS. One that never answers would keep the
+  // store's single in-flight read pending for good: every later get() joins it, the popup
+  // draws no usage, and Options stays on "Checking…" until the extension reloads.
+  const REQUEST_TIMEOUT_MS = 15000;
+  const timedFetch = (url, init) =>
+    fetch(url, Object.assign({ signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }, init));
 
   // ---- network ------------------------------------------------------------
 
   async function fetchBudgetRaw() {
-    const r = await fetch(BUDGET_URL, JSON_GET);
+    const r = await timedFetch(BUDGET_URL, JSON_GET);
     if (r.status === 401) throw new Error(SIGNED_OUT);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
@@ -64,7 +70,7 @@
   // It never fails the reading.
   async function fetchPlan() {
     let r;
-    try { r = await fetch(ORG_URL, JSON_GET); } catch (e) { return null; }
+    try { r = await timedFetch(ORG_URL, JSON_GET); } catch (e) { return null; }
     if (r.status === 401) throw new Error(SIGNED_OUT);
     if (!r.ok) return null;
     const j = await r.json().catch(() => null);
@@ -74,7 +80,7 @@
   // The account id, or null when the call cannot say (any failure but a sign-out).
   async function fetchAccountId() {
     let r;
-    try { r = await fetch(WHOAMI_URL, JSON_GET); } catch (e) { return null; }
+    try { r = await timedFetch(WHOAMI_URL, JSON_GET); } catch (e) { return null; }
     if (r.status === 401) throw new Error(SIGNED_OUT);
     if (!r.ok) return null;
     const j = await r.json().catch(() => null);
@@ -238,14 +244,17 @@
           cache = res; failure = null; record(res); return attach(res);
         })
         .catch(err => {
-          const message = String((err && err.message) || err);
+          // A timeout is a request the browser sent and never heard back on: `stalled`,
+          // which the views answer with "restart the browser" rather than "sign in".
+          const stalled = !!err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+          const message = stalled ? `admin.mistral.ai did not answer in ${REQUEST_TIMEOUT_MS / 1000} s` : String((err && err.message) || err);
           // A failed refresh keeps the last good numbers, flagged stale. A sign-out
           // does not: those numbers belong to an account this browser has left.
           let answer;
           if (cache && cache.ok && message !== SIGNED_OUT) {
-            answer = attach(Object.assign({}, cache, { stale: true, error: message }));
+            answer = attach(Object.assign({}, cache, { stale: true, error: message, stalled }));
           } else {
-            cache = { ok: false, error: message, signedOut: message === SIGNED_OUT, fetchedAt: Date.now() };
+            cache = { ok: false, error: message, signedOut: message === SIGNED_OUT, stalled, fetchedAt: Date.now() };
             answer = cache;
           }
           failure = { at: Date.now(), answer };

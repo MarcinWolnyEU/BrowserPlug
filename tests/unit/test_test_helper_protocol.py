@@ -88,6 +88,8 @@ class MockWebSocket:
                 "testPort": 7777,
                 "testHostname": "localhost"
             }
+        elif action == "test.set_closed_roots":
+            response["data"] = {"enabled": request["data"].get("enabled") is True}
         elif action == "test.validate_ui_sync":
             response["data"] = {
                 "popupSyncValid": True,
@@ -220,6 +222,18 @@ class TestTestHelperProtocol:
         assert "testPort" in result
         assert result["testPort"] == 7777
         
+    @pytest.mark.asyncio
+    async def test_set_closed_roots_message_format(self, mock_server):
+        """The switch for closed shadow roots goes out as its own action with a plain boolean"""
+        server, mock_ws = mock_server
+
+        on = await UiTestHelpers(server).set_closed_roots(True)
+        off = await UiTestHelpers(server).set_closed_roots(False)
+
+        assert [m["action"] for m in mock_ws.sent_messages] == ["test.set_closed_roots"] * 2
+        assert [m["data"] for m in mock_ws.sent_messages] == [{"enabled": True}, {"enabled": False}]
+        assert (on, off) == ({"enabled": True}, {"enabled": False})
+
     @pytest.mark.asyncio
     async def test_validate_ui_sync_message_format(self, mock_server):
         """Test validate_ui_sync generates correct message format"""

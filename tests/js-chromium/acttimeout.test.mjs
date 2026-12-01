@@ -715,6 +715,8 @@ function loadStepViaAutomation(toolkitDoc, invokeDoc, invokeResult, hooks) {
     const injections = [];
     const commit = (ts) => L.committed({ tabId: 1, frameId: 0, url: tabState.url, timeStamp: ts });
     // files= is the toolkit injection, func= the invoke.
+    // the user's switch for closed shadow roots, read from storage.local by the product
+    const readClosedRoots = async () => false;
     const executeScriptWithRetry = async (opts) => {
       if (opts.files) {
         injections.push('toolkit');

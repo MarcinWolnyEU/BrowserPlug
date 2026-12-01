@@ -139,6 +139,9 @@ document.addEventListener('DOMContentLoaded', async function() {
     // Captured-body censoring (General): censor-panel.js owns the card.
     if (globalThis.BrowserplugCensorPanel) globalThis.BrowserplugCensorPanel.init({ showStatus });
 
+    // Closed shadow roots (Advanced): closed-roots.js owns the switch, in storage.local.
+    if (globalThis.BrowserplugClosedRoots) globalThis.BrowserplugClosedRoots.init({ showStatus });
+
     // UI surface selector (auto-save; the background applies it live)
     document.querySelectorAll('input[name="uiSurface"]').forEach((el) => {
         el.addEventListener('change', onUiSurfaceChange);
@@ -1001,6 +1004,7 @@ async function loadSettings() {
         document.getElementById('kiloLoadDetails').checked = result.kiloLoadDetails;
         document.getElementById('kiloClarifyNames').checked = result.kiloClarifyNames;
         if (globalThis.BrowserplugCensorPanel) await globalThis.BrowserplugCensorPanel.load();
+        if (globalThis.BrowserplugClosedRoots) await globalThis.BrowserplugClosedRoots.load();
         document.getElementById('wanCheckTemplate').value = result.wanCheckTemplate;
         // The stored override (or ''), so a Reset actually empties the field. Live
         // detection is detectPublicAddress()'s job and runs after this bulk fill.
@@ -1423,6 +1427,17 @@ async function refreshAnthropicAuth() {
         return;
     }
 
+    // No answer at all within the store's timeout: a stuck browser connection, not a
+    // sign-in problem (the Usage pane explains it the same way).
+    if (data && data.stalled) {
+        dot.className = 'token-state-dot bad';
+        text.textContent = 'claude.ai is not answering BrowserPlug.';
+        help.textContent = `${reason}. If claude.ai opens normally in a tab, the browser is holding a stuck `
+            + 'connection for BrowserPlug\'s requests; restart the browser to clear it. Until then the popup '
+            + (data.ok ? 'keeps showing the last numbers it got.' : 'shows no claude.ai usage.');
+        return;
+    }
+
     // A stale hit means we still have older numbers cached but the latest refresh
     // failed; the bars keep rendering, they just stop moving. Say exactly that.
     if (data && data.ok && (data.session || data.weekly) && data.stale) {
@@ -1573,6 +1588,17 @@ async function refreshOpenAIAuth() {
             : 'Signed in to chatgpt.com in this browser.';
         help.textContent = `Your usage is readable (right now: ${now}), so the settings below apply. These `
             + 'windows are account-wide and shared with Codex, so they move when you use ChatGPT in a tab too.';
+        return;
+    }
+
+    // No answer at all within the store's timeout: a stuck browser connection, not a
+    // sign-in problem (the Usage pane explains it the same way).
+    if (data && data.stalled) {
+        dot.className = 'token-state-dot bad';
+        text.textContent = 'chatgpt.com is not answering BrowserPlug.';
+        help.textContent = `${reason}. If chatgpt.com opens normally in a tab, the browser is holding a stuck `
+            + 'connection for BrowserPlug\'s requests; restart the browser to clear it. Until then the popup '
+            + (data.ok ? 'keeps showing the last numbers it got.' : 'shows no chatgpt.com usage.');
         return;
     }
 
@@ -1910,6 +1936,7 @@ async function resetToDefaults() {
         // falls back to its built-in defaults, exactly like a fresh install.
         await browser.storage.sync.clear();
         if (globalThis.BrowserplugCensorPanel) await globalThis.BrowserplugCensorPanel.reset();
+        if (globalThis.BrowserplugClosedRoots) await globalThis.BrowserplugClosedRoots.reset();
 
         // Re-apply defaults to the running background session (reconnect with the
         // default host/port) without re-persisting them. The uiSurface reverts via

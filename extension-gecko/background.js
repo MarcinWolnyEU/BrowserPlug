@@ -2747,10 +2747,14 @@ async function actWait(tabId, step, frameId) {
         let tabLoading = false;
         try { tabLoading = (await browser.tabs.get(tabId)).status === 'loading'; } catch (e) {}
         if (!tabLoading) {
+          // An absence is only as good as the walk that found it: when that walk hit a shadow
+          // DOM limit, what it did not read may still hold the element, so the limits ride
+          // the success and the server says so.
           return last.scopeMissing
             ? { ok: true, matched: 'scope-gone', scopeMissing: last.scopeMissing,
-                elapsedMs: Date.now() - start, url: last.url }
-            : { ok: true, matched: last.matched, elapsedMs: Date.now() - start, url: last.url };
+                elapsedMs: Date.now() - start, url: last.url, shadowLimits: last.shadowLimits || undefined }
+            : { ok: true, matched: last.matched, elapsedMs: Date.now() - start, url: last.url,
+                shadowLimits: last.shadowLimits || undefined };
         }
         // seen on a still-loading tab (likely the empty placeholder); keep polling
         // until the destination document settles before trusting an absence.
@@ -2774,6 +2778,8 @@ async function actWait(tabId, step, frameId) {
     requestedTimeoutMs: timeoutMs,
     predicateError: obs.predicateError || undefined,
     injectError: (last && last.injectError) || undefined,
+    // the shadow DOM limits the polls hit: a selector that never matched may sit past one
+    shadowLimits: obs.shadowLimits || undefined,
     waitedFor: {
       selector: checkArgs.selector, text_contains: checkArgs.textContains,
       url_contains: checkArgs.urlContains, predicate: checkArgs.predicate, gone: checkArgs.gone,
@@ -4011,8 +4017,9 @@ function compiledArgs(methodArgs) {
 async function runAutomation(tabId, method, methodArgs, frameId) {
   const src = await getAutomationSrc();
   if (!src) throw new Error('automation helpers unavailable');
+  const env = { readClosedRoots: await readClosedRoots() };
   const code = src + '\n;window.__browserplugAuto.invoke(' +
-    JSON.stringify(method) + ', ' + compiledArgs(methodArgs) + ');';
+    JSON.stringify(method) + ', ' + compiledArgs(methodArgs) + ', ' + JSON.stringify(env) + ');';
   const details = { code: code };
   if (frameId !== undefined && frameId !== null) details.frameId = frameId;
   const key = snapshotDocKey(tabId, frameId);
@@ -4147,19 +4154,35 @@ function readWindowParams(data) {
 // attribute Defuddle selects on and is not MathJax or KaTeX. Outside head it must end its
 // parent, so it never comes between two elements: Defuddle looks at the elements just
 // before and after a heading. The helpers capture window and document because the
-// observer and listeners call back after the driver returns. Bump rev when the object's
-// methods change: a read then replaces the object an older build left in the same world.
+// observer and listeners call back after the driver returns.
+//
+// A MutationObserver on the document does not see inside shadow roots, so the cache also
+// observes every root it can find when it starts watching (open ones, and closed ones
+// through openOrClosedShadowRoot, which Firefox gives an extension). The properties are read
+// through the prototype's accessors and a root is accepted only when it is a document
+// fragment, because a page can name a form's control openOrClosedShadowRoot. A root attached
+// after that raises no mutation on the document: it is noticed on the next hit, which
+// walks the roots again and counts a changed set as a changed page. That walk costs one
+// pass over the document per hit, bounded like the toolkit's (automation.js): 10 levels of
+// nesting, 1000 roots, 100000 elements scanned. A root past one of those is not watched,
+// and the read says which limit it hit (shadowLimits, worded by response_hints.py).
+//
+// Bump rev when the object's methods change: a read then replaces the object an older
+// build left in the same world.
 const READ_CACHE_TTL_MS = 120000;
 const READ_CACHE_MAX_CHARS = 2000000;
-const READ_CACHE_FN = `function __fxReadCache(){
+const READ_CACHE_FN = `function __fxReadCache(closed){
   var w = window, d = document, c = w.__browserplugReadCache;
+  closed = closed === true;
   if (c && c.doc === d) {
-    if (c.rev === 1) return c;
+    if (c.rev === 3 && c.closed === closed) return c;
     try { c.drop(); } catch (e) {}
   }
-  c = { doc: d, rev: 1, entries: {}, totals: {}, watching: false };
+  c = { doc: d, rev: 3, closed: closed, entries: {}, totals: {}, watching: false, roots: null, limits: [] };
   c.unwatch = function(){
     c.watching = false;
+    c.roots = null;
+    c.limits = [];
     try { c.obs.disconnect(); } catch (e) {}
     w.removeEventListener('resize', c.drop);
     d.removeEventListener('load', c.onLoad, true);
@@ -4173,11 +4196,43 @@ const READ_CACHE_FN = `function __fxReadCache(){
     for (var i = 0; i < recs.length; i++) if (!__fxScriptChurn(recs[i], d)) { c.drop(); return; }
     for (var k in c.entries) if (!c.entries[k].scriptBlind) delete c.entries[k];
   };
+  c.shadowRoots = function(){
+    var out = [], scanned = 0, deep = 0, many = 0, spent = false;
+    (function walk(scope, depth){
+      var els;
+      try { els = scope.querySelectorAll('*'); } catch (e) { return; }
+      for (var i = 0; i < els.length; i++) {
+        if (scanned >= 100000) { spent = true; return; }
+        scanned++;
+        var r = __fxShadowRoot(els[i], c.closed);
+        if (!r) continue;
+        if (depth >= 10) { deep++; continue; }
+        if (out.length >= 1000) { many++; continue; }
+        out.push(r);
+        walk(r, depth + 1);
+      }
+    })(d, 0);
+    c.limits = [];
+    if (deep) c.limits.push({ limit: 'depth', cap: 10, count: deep });
+    if (many) c.limits.push({ limit: 'roots', cap: 1000, count: many });
+    if (spent) c.limits.push({ limit: 'scan', cap: 100000 });
+    return out;
+  };
+  c.shadowMoved = function(){
+    var rs = c.shadowRoots();
+    if (!c.roots || rs.length !== c.roots.size) return true;
+    for (var i = 0; i < rs.length; i++) if (!c.roots.has(rs[i])) return true;
+    return false;
+  };
   c.watch = function(){
     if (c.watching) return;
     try {
+      var opts = { subtree: true, childList: true, attributes: true, characterData: true };
       c.obs = c.obs || new MutationObserver(c.onMutations);
-      c.obs.observe(d, { subtree: true, childList: true, attributes: true, characterData: true });
+      c.obs.observe(d, opts);
+      c.roots = new Set();
+      var rs = c.shadowRoots();
+      for (var i = 0; i < rs.length; i++) { c.roots.add(rs[i]); c.obs.observe(rs[i], opts); }
       w.addEventListener('resize', c.drop);
       d.addEventListener('load', c.onLoad, true);
       c.watching = true;
@@ -4193,6 +4248,41 @@ const READ_CACHE_FN = `function __fxReadCache(){
   c.resume = function(){ if (Object.keys(c.entries).length) c.watch(); };
   w.__browserplugReadCache = c;
   return c;
+}
+function __fxNative(name, proto){
+  for (var p = proto; p; p = Object.getPrototypeOf(p)) {
+    var x = Object.getOwnPropertyDescriptor(p, name);
+    if (x) return x.get || null;
+  }
+  return null;
+}
+var __fxShadowHosts = ' article aside blockquote body div footer h1 h2 h3 h4 h5 h6 header main nav p section span ';
+function __fxShadowRoot(el, allowClosed){
+  try {
+    var g = __fxShadowRoot.g;
+    if (!g) g = __fxShadowRoot.g = {
+      closed: __fxNative('openOrClosedShadowRoot', Element.prototype),
+      open: __fxNative('shadowRoot', Element.prototype),
+      type: __fxNative('nodeType', Node.prototype),
+      name: __fxNative('localName', Element.prototype),
+      prop: 'openOrClosedShadowRoot' in Element.prototype
+    };
+    // only an element an author root can be attached to is asked (a custom element, or one
+    // of the built-ins on the HTML list): the other call can only answer no
+    var n = g.name ? g.name.call(el) : '';
+    if (!n || (n.indexOf('-') < 1 && __fxShadowHosts.indexOf(' ' + n + ' ') < 0)) return null;
+    var isRoot = function (x) { return !!x && !!g.type && g.type.call(x) === 11 && typeof x.querySelectorAll === 'function'; };
+    var r = g.open ? g.open.call(el) : null;
+    if (!isRoot(r)) {
+      r = null;
+      // a closed root only when the user has allowed it (closed-roots.js)
+      if (allowClosed) {
+        if (g.closed) r = g.closed.call(el);
+        else if (g.prop) r = el.openOrClosedShadowRoot;
+      }
+    }
+    return isRoot(r) ? r : null;
+  } catch (e) { return null; }
 }
 function __fxInertScript(n){
   if (!n || n.nodeName !== 'SCRIPT' || n.firstChild) return false;
@@ -4214,7 +4304,10 @@ function __fxScriptChurn(rec, d){
 }
 function __fxCacheGet(c, key){
   var e = c.entries[key];
-  if (e && Date.now() - e.at < ${READ_CACHE_TTL_MS}) return e;
+  if (e && Date.now() - e.at < ${READ_CACHE_TTL_MS}) {
+    if (c.watching && c.shadowMoved()) { c.drop(); return null; }
+    return e;
+  }
   delete c.entries[key];
   return null;
 }
@@ -4236,6 +4329,8 @@ async function runContentRead(readTabId, data) {
   const details = {};
   if (data.frameId !== undefined && data.frameId !== null) details.frameId = data.frameId;
   const cacheKey = JSON.stringify(format + '|' + (data.scope ? String(data.scope) : '') + '|');
+  const closedRoots = await readClosedRoots();
+  const CLOSED = closedRoots ? 'true' : 'false';
 
   if (format === 'markdown') {
     // One injection when the page already has Defuddle (or a cached extraction): the driver
@@ -4272,7 +4367,7 @@ async function runContentRead(readTabId, data) {
           '  catch (e) { return { ok: false, error: "invalid CSS selector for scope: " + __fxScope + "; " + (e && e.message || e), pageState: __fxPageState() }; }' +
           '  if (!__fxHit) { return { ok: false, error: "scope selector matched nothing: " + __fxScope + "; the page was NOT read whole instead; re-run page_snapshot to find the current container, or drop scope to read the page.", pageState: __fxPageState() }; }'
         : '') +
-      '  var __fxC = __fxReadCache(), __fxKey = ' + cacheKey + ' + location.href;' +
+      '  var __fxC = __fxReadCache(' + CLOSED + '), __fxKey = ' + cacheKey + ' + location.href;' +
       '  var r = __fxCacheGet(__fxC, __fxKey), cached = !!r, changed;' +
       '  if (!r) {' +
       (needLib ? '    if (typeof Defuddle === "undefined") return { needsDefuddle: true };' : '') +
@@ -4296,7 +4391,8 @@ async function runContentRead(readTabId, data) {
       '           wordCount: r.wordCount || undefined, totalChars: w.totalChars, content: w.content,' +
       '           offset: w.offset, requestedOffset: w.requestedOffset, offsetClamped: w.offsetClamped,' +
       '           probe: w.probe, docMetrics: m, pageState: __fxPageState(),' +
-      '           cached: cached || undefined, contentChanged: changed };' +
+      '           cached: cached || undefined, contentChanged: changed,' +
+      '           shadowLimits: __fxC.limits.length ? __fxC.limits : undefined };' +
       '} catch (e) {' +
       // The Defuddle-failure fallback is the branch a CSP or a bundle crash lands
       // on, so it needs the clamp and the metrics just as much; and it gets
@@ -4322,7 +4418,7 @@ async function runContentRead(readTabId, data) {
   const driver = '(function(){' + PAGE_STATE_FN + READ_WINDOW_FN + DOC_METRICS_FN + READ_CACHE_FN +
     'var el = ' + scopeExpr + ';' +
     'if (!el) return { ok: false, error: "scope selector matched nothing: " + ' + JSON.stringify(data.scope || '') + ', pageState: __fxPageState() };' +
-    'var __fxC = __fxReadCache(), __fxKey = ' + cacheKey + ' + location.href;' +
+    'var __fxC = __fxReadCache(' + CLOSED + '), __fxKey = ' + cacheKey + ' + location.href;' +
     'var hit = __fxCacheGet(__fxC, __fxKey), cached = !!hit, changed;' +
     'if (!hit) {' +
     '  __fxC.pause();' +
@@ -4336,7 +4432,7 @@ async function runContentRead(readTabId, data) {
     '         totalChars: w.totalChars, content: w.content, offset: w.offset,' +
     '         requestedOffset: w.requestedOffset, offsetClamped: w.offsetClamped, probe: w.probe,' +
     '         docMetrics: m, pageState: __fxPageState(), cached: cached || undefined,' +
-    '         contentChanged: changed };' +
+    '         contentChanged: changed, shadowLimits: __fxC.limits.length ? __fxC.limits : undefined };' +
     '})()';
   const [r] = await browser.tabs.executeScript(readTabId, Object.assign({}, details, { code: driver }));
   return r || { ok: false, error: 'no result from read driver' };
@@ -6521,6 +6617,18 @@ function describeRequestBody(requestBody, contentType, includeBinary) {
   return none('A request body was sent but Firefox exposed no readable bytes for it (e.g. a file/blob upload)');
 }
 
+// ---- closed shadow roots (Options > Advanced; the logic is closed-roots.js) ----
+// The user's switch for reading closed shadow roots, read from storage.local and kept current
+// by storage.onChanged, so a change applies to the next call with no reload. It goes to the
+// page with every automation call and every read; off, or unreadable, means open roots only.
+// A read made with the switch in one position is not served in the other (the cache keeps the
+// position it was made under).
+const CLOSED_ROOTS = globalThis.BrowserplugClosedRoots
+  ? globalThis.BrowserplugClosedRoots.createReader(browser) : null;
+async function readClosedRoots() {
+  try { return CLOSED_ROOTS ? await CLOSED_ROOTS.get() : false; } catch (e) { return false; }
+}
+
 // ---- body censorship glue (Options > General; the logic is body-censor.js) ----
 // requests.get_content returns bodies raw unless the user opted in: the "censor secrets"
 // toggle and/or custom patterns. The settings are read on EVERY get, so a change applies
@@ -6953,6 +7061,10 @@ async function handleTestAction(id, action, data) {
       case 'test.validate_ui_sync':
         await handleValidateUISync(id, data);
         break;
+
+      case 'test.set_closed_roots':
+        await handleSetClosedRoots(id, data);
+        break;
         
 
 
@@ -7042,6 +7154,18 @@ async function handleGetStorageValues(id, data) {
     sendResponse(id, 'test.get_storage_values', storageConfig);
   } catch (error) {
     sendError(id, 'STORAGE_ERROR', `Failed to get storage values: ${error.message}`);
+  }
+}
+
+// Switch the reading of closed shadow roots on or off, as the Options > Advanced checkbox does
+// (storage.local; the reader in closed-roots.js hears it through storage.onChanged).
+async function handleSetClosedRoots(id, data) {
+  try {
+    const enabled = !!(data && data.enabled === true);
+    await browser.storage.local.set({ [globalThis.BrowserplugClosedRoots.KEY]: enabled });
+    sendResponse(id, 'test.set_closed_roots', { enabled });
+  } catch (error) {
+    sendError(id, 'STORAGE_ERROR', `Failed to set the closed roots switch: ${error.message}`);
   }
 }
 

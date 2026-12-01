@@ -355,18 +355,24 @@ async def test_a_result_holding_a_unicode_line_separator_reaches_the_client_whol
         live_server, relay):
     """The server's SSE body carries U+2028 (and friends) raw, since JSON allows it and
     SSE splits only at CR and LF. A relay that cut frames with str.splitlines() delivered
-    half a frame, and the client waited for this id until its own timeout."""
+    half a frame, and the client waited for this id until its own timeout.
+
+    The carrier is a page's content, which a read returns as the page wrote it. A tab title
+    would not do: the server turns every line break in a string the page chose (a
+    title, a name) into a space, so that the page cannot start a line of its own, and the
+    separators would never reach the relay."""
     seps = "  \x85"
-    tabs = json.loads(json.dumps(TABS))
-    tabs["tabs"][0]["title"] = f"Fixture{seps}Page"
-    live_server.answer = lambda request: {"type": "response", "data": tabs}
+    body = f"Fixture{seps}Page"
+    live_server.answer = lambda request: {"type": "response", "data": {
+        "ok": True, "format": "markdown", "title": "Fixture Page", "url": "https://example.org/fixture",
+        "content": body, "totalChars": len(body)}}
     await live_server.attach_extension()
     await relay.handshake()
 
-    reply = await relay.call(51, "tabs", {"action": "list"})
+    reply = await relay.call(51, "page_read", {})
 
     assert reply["id"] == 51 and "error" not in reply, reply
-    assert f"Fixture{seps}Page" in text_of(reply), text_of(reply)
+    assert body in text_of(reply), text_of(reply)
 
 
 def forget_server_sessions(live_server):

@@ -97,6 +97,34 @@ test('a gone-wait whose `within` appeared and then vanished SUCCEEDS (scope-gone
   assert.equal(res.scopeMissing, '#modal');
 });
 
+test('a gone-wait satisfied while a shadow DOM limit was hit carries the limit', async () => {
+  // An absence is only as good as the walk that found it: past the depth cap the spinner may
+  // still be there. The success keeps the limits so the server can say so.
+  const limits = [{ limit: 'depth', cap: 10, count: 1 }];
+  const plain = loadActWait();
+  plain.setResponder(() => ({ matched: 'selector', selectorMatchCount: 0, selectorVisible: false,
+                              shadowLimits: limits }));
+  const res = await plain.actWait(1, { action: 'wait', target: '.spinner', gone: true, timeout_ms: TIMEOUT });
+  assert.equal(res.ok, true);
+  assert.equal(res.matched, 'selector');
+  assert.deepEqual(JSON.parse(JSON.stringify(res.shadowLimits)), limits);
+
+  const scoped = loadActWait();
+  scoped.setResponder((i) => i === 0
+    ? { matched: null, selectorMatchCount: 1, selectorVisible: true }
+    : { matched: null, scopeMissing: '#modal', selectorMatchCount: 0, selectorVisible: false,
+        shadowLimits: limits });
+  const gone = await scoped.actWait(1, { action: 'wait', target: '.spinner', gone: true,
+                                         within: '#modal', timeout_ms: TIMEOUT });
+  assert.equal(gone.matched, 'scope-gone');
+  assert.deepEqual(JSON.parse(JSON.stringify(gone.shadowLimits)), limits);
+
+  const quiet = loadActWait();
+  quiet.setResponder(() => ({ matched: 'selector', selectorMatchCount: 0, selectorVisible: false }));
+  const none = await quiet.actWait(1, { action: 'wait', target: '.spinner', gone: true, timeout_ms: TIMEOUT });
+  assert.equal(none.shadowLimits, undefined, 'a wait that hit no limit says nothing');
+});
+
 // ---- a gone-wait must not be satisfied by the mid-navigation placeholder -----
 // During a full-page navigation an executeScript binds to Firefox's transient
 // placeholder document (right URL, readyState "complete", but EMPTY), where every
@@ -258,6 +286,23 @@ test('a selector that never appears times out as never-matched', async () => {
   const res = await m.actWait(1, { action: 'wait', target: '.row', timeout_ms: TIMEOUT });
   assert.equal(res.lastSeen, 'never-matched');
   assert.equal(res.waitedFor.selector, '.row');
+});
+
+test('a selector that never appears carries the shadow DOM limits the polls hit', async () => {
+  // The match may sit in a root the walk did not enter. The poll that observed the page says
+  // which limit it hit, and the timeout report passes that on instead of a bare never-matched.
+  const m = loadActWait();
+  const limits = [{ limit: 'roots', cap: 1000, count: 5 }];
+  m.setResponder(() => ({ matched: null, selectorMatchCount: 0, selectorVisible: false, shadowLimits: limits }));
+
+  const res = await m.actWait(1, { action: 'wait', target: '.row', timeout_ms: TIMEOUT });
+  assert.equal(res.lastSeen, 'never-matched');
+  assert.deepEqual(JSON.parse(JSON.stringify(res.shadowLimits)), limits);
+
+  const quiet = loadActWait();
+  quiet.setResponder(() => ({ matched: null, selectorMatchCount: 0, selectorVisible: false }));
+  const plain = await quiet.actWait(1, { action: 'wait', target: '.row', timeout_ms: TIMEOUT });
+  assert.equal(plain.shadowLimits, undefined, 'a wait that hit no limit says nothing');
 });
 
 test('an invalid-selector error from waitCheck fails the wait immediately', async () => {

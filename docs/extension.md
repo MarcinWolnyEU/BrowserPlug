@@ -93,6 +93,18 @@ the extension's settings, including a typed Connection token, and deletes the se
 `config.json` (network mode, default browser). A server bound beyond `localhost` restarts onto
 the default bind. The server's master token stays. The provider cards are also here.
 
+"Closed shadow roots" has one checkbox, "Read closed shadow roots", off by default. A web
+component can keep its content in a closed shadow root, and with the box off BrowserPlug reads
+open roots only: the agent is told when a page has an element that may hold a closed one, and
+that the content in closed roots is not read. Turn it on and the agent can list and click
+inside closed roots. That includes what other extensions draw there: a password manager's
+account suggestions are in a closed root, so its text (account emails, for example) and buttons
+can reach the agent. The switch covers closed roots and the snapshot, act, wait and read tools,
+nothing more: an overlay drawn in an open shadow root is always read, `page_screenshot` shows
+overlay pixels whatever the setting, and `page_eval` runs any code the agent sends, which in
+Firefox can read closed roots itself. The setting belongs to this browser and is not synced to
+your other profiles. A change applies to the next tool call, with no reload.
+
 ### Health
 
 The connection map shows each tool call's path from MCP client to browser, with per-hop
@@ -119,6 +131,11 @@ account". A reading is cached for the card's refresh rate (5 minutes). "Query ev
 update the usage progress bar" (off by default) refreshes it with nothing on screen. While
 you are signed out of that site it asks less often (every 2nd, 3rd, 5th tick and so on, down
 to about once an hour) and goes back to the full rate once you are signed in, or when you open the popup or press Re-check.
+
+A site that sends no answer within 15 seconds gets a "no answer" card and an Options line
+that say so, in place of the usual "sign in" advice. If that site opens normally in a tab,
+the browser is holding a stuck connection for the extension's requests, and only a browser
+restart clears it; reloading the extension does not.
 
 Kilo CLI, pi and GitHub Copilot Chat rows also show a badge with the session's provider and
 model, read by the server from those clients' log files. Clear "Load Kilo session details from

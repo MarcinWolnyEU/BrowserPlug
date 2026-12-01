@@ -21,7 +21,7 @@ from server.tools.tool_outcome import degrade, fail, invalid
 
 from server.tools.browser_calls import BrowserCalls, proxy_error
 from server.tools import browser_proxy, tor_proxy, wait_report
-from server.tools.formatting import fmt_last_access
+from server.tools.formatting import fmt_last_access, one_line
 from server.tools.response_hints import incognito_hint, missing_url_text
 
 
@@ -151,9 +151,9 @@ def format_tab_list(rdata: Dict[str, Any], recent: bool) -> str:
                 flags += " readerMode"
             if t.get("proxy"):
                 flags += f" proxied:{t['proxy']}"
-            lines.append(f"## {t.get('title') or 'No title'}")
+            lines.append(f"## {one_line(t.get('title') or 'No title')}")
             lines.append(f"id: {t.get('id')}{flags}")
-            lines.append(f"url: {t.get('url', 'No URL')}")
+            lines.append(f"url: {one_line(t.get('url', 'No URL'))}")
             lines.append(
                 f"lastAccess: {fmt_last_access(t.get('lastAccessed'), now_ms)}")
             lines.append("---")
@@ -266,7 +266,7 @@ def make_tabs_tool(calls: BrowserCalls) -> Callable[..., Any]:
             if t.get("id") is None:
                 return "No active tab found"
             return (f"Active tab [{t.get('id')}] in window {t.get('windowId')}: "
-                    f"{t.get('title') or 'No title'}\nurl: {t.get('url', 'No URL')}")
+                    f"{one_line(t.get('title') or 'No title')}\nurl: {one_line(t.get('url', 'No URL'))}")
 
         elif action == "find":
             if not url:
@@ -291,7 +291,7 @@ def make_tabs_tool(calls: BrowserCalls) -> Callable[..., Any]:
             for t in matches[:10]:
                 flags = " active" if t.get("active") else ""
                 lines.append(f"[{t.get('id')}]{flags} window {t.get('windowId')}: "
-                             f"{t.get('title') or 'No title'} — {t.get('url', 'No URL')}")
+                             f"{one_line(t.get('title') or 'No title')} — {one_line(t.get('url', 'No URL'))}")
             return "\n".join(lines)
 
         elif action == "open":

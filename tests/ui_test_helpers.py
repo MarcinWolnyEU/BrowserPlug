@@ -34,6 +34,10 @@ class UiTestHelpers:
         """The options page's current display state."""
         return await self._call("options", "test.get_options_state", {}, timeout)
 
+    async def set_closed_roots(self, enabled: bool, timeout: float = 30.0) -> Dict[str, Any]:
+        """Switch the reading of closed shadow roots, as Options > Advanced does (storage.local)."""
+        return await self._call("closed_roots", "test.set_closed_roots", {"enabled": enabled}, timeout)
+
     async def get_storage_values(self, timeout: float = 30.0) -> Dict[str, Any]:
         """The raw storage.sync values."""
         return await self._call("storage", "test.get_storage_values", {}, timeout)

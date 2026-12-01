@@ -146,6 +146,30 @@ test('createUsageStore: a 401/403 is signed out, not a stale reading', async () 
   assert.equal(soft.signedOut, undefined);
 });
 
+test('createUsageStore: a request that timed out is stalled, with or without older numbers', async () => {
+  const AU = loadModule();
+  let mode = 'timeout';
+  const fakeFetch = async () => {
+    if (mode === 'timeout') throw new DOMException('The operation timed out.', 'TimeoutError');
+    return { ok: true, fetchedAt: Date.now(), session: { percent: 42, resetsAt: '2030-01-01T00:00:00Z' }, weekly: { percent: 7 } };
+  };
+  const store = AU.createUsageStore({ fetchUsage: fakeFetch, refreshMinutes: 60 });
+  const none = await store.get(true);
+  assert.equal(none.ok, false);
+  assert.equal(none.stalled, true);
+  assert.match(none.error, /^claude\.ai did not answer in \d+ s$/);
+  mode = 'ok';
+  await store.get(true);
+  mode = 'timeout';
+  const old = await store.get(true);
+  assert.equal(old.stale, true);
+  assert.equal(old.stalled, true);
+  assert.equal(old.session.percent, 42);
+  // Any other failure is not a stall.
+  const fakeFail = AU.createUsageStore({ fetchUsage: async () => { throw new Error('HTTP 500'); } });
+  assert.equal((await fakeFail.get(true)).stalled, false);
+});
+
 test('createUsageStore: a signed-out answer is replayed for a minute, not refetched on every get', async (t) => {
   let clock = 1_000_000;
   t.mock.method(Date, 'now', () => clock);

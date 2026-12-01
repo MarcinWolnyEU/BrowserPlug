@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shadow parts fixture</title>
+<!--
+  Four small cases on one page, used by tests/integration/test_shadow_dom.py.
+
+    x-plan (twice)    two copies of one component under look-alike parents: the host path is
+                      cut at four levels, so both get the same selector
+    x-menu            open root: an "Open menu" button and a menu panel that visibility
+                      hides ("Delete account"); x-spin: a hidden "Loading results" spinner.
+                      The hiding is inline: the page's stylesheet does not reach into a root
+    #ce, in x-ro      controls that are not native fields, with aria-readonly="true"
+    x-dialog          a host with light children: slotted buttons go where their slot is
+    x-load            a slot with a placeholder as its fallback content, and a light child assigned
+                      to it: the placeholder is not drawn
+    #ce2              a contenteditable with no role attribute, aria-readonly: the snapshot shows
+                      it as a textbox
+    x-outer           a light child "Nested L" goes to a slot that is itself the child of x-inner,
+                      whose root draws it between "Inner before" and "Inner after"
+    x-pm-overlay      what a password manager draws: a CLOSED root holding the account it offers.
+                      Nothing of it may reach an agent unless the user switched closed roots on
+-->
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  button { display: block; }
+</style>
+</head>
+<body>
+<h1>Shadow parts fixture</h1>
+<section><div><div><div><div><x-plan data-which="A"></x-plan></div></div></div></div></section>
+<section><div><div><div><div><x-plan data-which="B"></x-plan></div></div></div></div></section>
+<x-menu id="menu"></x-menu>
+<x-spin id="spin"></x-spin>
+<div id="ce" role="textbox" contenteditable="true" aria-readonly="true" tabindex="0">fixed text</div>
+<x-ro id="ro"></x-ro>
+<x-dialog id="dialog">
+  <button slot="body" type="button">Slotted body</button>
+  <button slot="header" type="button">Slotted header</button>
+  <button type="button">Slotted default</button>
+</x-dialog>
+<x-load id="load"><span>Real content</span></x-load>
+<div id="ce2" contenteditable="true" aria-readonly="true" tabindex="0">fixed too</div>
+<x-outer id="outer"><button type="button">Nested L</button></x-outer>
+<x-pm-overlay id="pm"></x-pm-overlay>
+<script>
+function define(name, mode, html) {
+  customElements.define(name, class extends HTMLElement {
+    connectedCallback() {
+      if (this.__done) return;
+      this.__done = true;
+      this.attachShadow({ mode }).innerHTML = typeof html === 'function' ? html(this) : html;
+    }
+  });
+}
+define('x-plan', 'open', (host) => {
+  return '<button type="button">Pick ' + host.dataset.which + '</button>';
+});
+define('x-menu', 'open',
+  '<button type="button">Open menu</button><div style="visibility:hidden"><span>Menu item Delete account</span></div>');
+define('x-spin', 'open', '<div style="visibility:hidden">Loading results</div>');
+define('x-ro', 'open', '<div id="inroot" role="searchbox" aria-readonly="true" tabindex="0">in a root</div>');
+define('x-load', 'open', '<slot><span>Loading placeholder</span></slot>');
+define('x-inner', 'open',
+  '<button type="button">Inner before</button><slot></slot><button type="button">Inner after</button>');
+define('x-outer', 'open', '<x-inner><slot></slot></x-inner><button type="button">Outer own</button>');
+define('x-pm-overlay', 'closed',
+  '<div>Account: jane@example.com</div><button type="button">Fill jane@example.com</button>' +
+  '<input type="text" aria-label="Saved login" value="jane@example.com">');
+define('x-dialog', 'open',
+  '<button type="button">Root close</button><slot name="header"></slot><slot name="body"></slot>' +
+  '<button type="button">Root cancel</button><slot></slot><button type="button">Root ok</button>');
+</script>
+</body>
+</html>

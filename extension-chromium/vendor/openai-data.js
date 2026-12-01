@@ -36,6 +36,20 @@
   // number means a change to either shows up as a correct label rather than a wrong one.
   const SIGNED_OUT = 'not signed in to chatgpt.com';
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // Each request gives up after REQUEST_TIMEOUT_MS. One that never answers would keep the
+  // store's single in-flight read pending for good: every later get() joins it, the popup
+  // draws no usage, and Options stays on "Checking…" until the extension reloads.
+  const REQUEST_TIMEOUT_MS = 15000;
+  const timedFetch = (url, init) =>
+    fetch(url, Object.assign({ signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }, init));
+  // A body that does not parse is "no body", and for a signed-out profile that is the usual
+  // answer. A body the request's own timeout cut off is not: it says nothing about the sign-in,
+  // so it is passed on to be read as the stall it is. Swallowed, it would read as signed out,
+  // wiping the cached numbers and hiding the card.
+  const bodyOrNull = (r) => r.json().catch((err) => {
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw err;
+    return null;
+  });
 
   function windowName(seconds) {
     const s = Number(seconds) || 0;
@@ -54,9 +68,9 @@
   // with an empty object — so "no accessToken" IS the signed-out signal, and it has to
   // be tested for rather than waited on as an HTTP error that never comes.
   async function fetchSession() {
-    const r = await fetch(SESSION_URL, { credentials: 'include', headers: { accept: 'application/json' } });
+    const r = await timedFetch(SESSION_URL, { credentials: 'include', headers: { accept: 'application/json' } });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const s = await r.json().catch(() => null);
+    const s = await bodyOrNull(r);
     const token = s && s.accessToken;
     if (!token) throw new Error(SIGNED_OUT);
     return {
@@ -70,7 +84,7 @@
   async function fetchUsageRaw(session) {
     const headers = { accept: 'application/json', authorization: `Bearer ${session.accessToken}` };
     if (session.accountId) headers['ChatGPT-Account-Id'] = session.accountId;
-    const r = await fetch(USAGE_URL, { credentials: 'include', headers });
+    const r = await timedFetch(USAGE_URL, { credentials: 'include', headers });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }
@@ -216,16 +230,19 @@
           return attach(res);
         })
         .catch(err => {
-          const message = String((err && err.message) || err);
+          // A timeout is a request the browser sent and never heard back on: `stalled`,
+          // which the views answer with "restart the browser" rather than "sign in".
+          const stalled = !!err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+          const message = stalled ? `chatgpt.com did not answer in ${REQUEST_TIMEOUT_MS / 1000} s` : String((err && err.message) || err);
           // Keep showing the last good numbers when a refresh fails, flagged stale, so
           // the bar stops moving instead of disappearing — the same bargain the
           // Anthropic store strikes, and the reason the Options card can tell the two
           // apart. A sign-out is NOT that case: those numbers are somebody else's now.
           let answer;
           if (cache && cache.ok && message !== SIGNED_OUT) {
-            answer = attach(Object.assign({}, cache, { stale: true, error: message }));
+            answer = attach(Object.assign({}, cache, { stale: true, error: message, stalled }));
           } else {
-            cache = { ok: false, error: message, signedOut: message === SIGNED_OUT, fetchedAt: Date.now() };
+            cache = { ok: false, error: message, signedOut: message === SIGNED_OUT, stalled, fetchedAt: Date.now() };
             answer = cache;
           }
           failure = { at: Date.now(), answer };

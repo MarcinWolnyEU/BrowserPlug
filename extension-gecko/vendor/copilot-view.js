@@ -275,6 +275,17 @@
   // signIn } where signIn says whether to offer the "Open github.com" button.
   function authState(data, failure) {
     const reason = String((data && data.error) || failure || '');
+    // No answer at all within the store's timeout: a stuck browser connection, not a
+    // sign-in problem (the Usage pane explains it the same way).
+    if (data && data.stalled) {
+      return {
+        tone: 'bad', signIn: false,
+        text: 'github.com is not answering BrowserPlug.',
+        help: `${reason}. If github.com opens normally in a tab, the browser is holding a stuck connection `
+          + 'for BrowserPlug\'s requests; restart the browser to clear it. Until then the popup '
+          + (data.ok ? 'keeps showing the last numbers it got.' : 'shows no Copilot quota.'),
+      };
+    }
     if (data && data.ok) {
       const p = primaryQuota(data);
       const now = [p ? quotaLine(p.name, p.q) : null,

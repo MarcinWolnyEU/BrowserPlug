@@ -19,6 +19,8 @@ const WS_CRYPTO_JS = readFileSync(path.join(__dirname, '../../extension-gecko/ws
 const BODY_CENSOR_JS = readFileSync(path.join(__dirname, '../../extension-gecko/body-censor.js'), 'utf8');
 // ...and the card itself, which options.js only hooks.
 const CENSOR_PANEL_JS = readFileSync(path.join(__dirname, '../../extension-gecko/censor-panel.js'), 'utf8');
+// The Closed shadow roots card in Advanced: options.js only hooks it.
+const CLOSED_ROOTS_JS = readFileSync(path.join(__dirname, '../../extension-gecko/closed-roots.js'), 'utf8');
 // The Copilot card's sign-in wording; options.html loads it before options.js, and
 // refreshCopilotAuth does nothing without it. The Mistral card's wording lives in its view
 // module the same way.
@@ -154,6 +156,7 @@ async function initOptions(opts = {}) {
   window.eval(MISTRAL_VIEW_JS);
   if (!opts.noBodyCensor) window.eval(BODY_CENSOR_JS);
   window.eval(CENSOR_PANEL_JS);
+  window.eval(CLOSED_ROOTS_JS);
   // Indirect eval → options.js runs in global scope; declarations become window
   // globals and `document.addEventListener('DOMContentLoaded', …)` registers.
   window.eval(OPTIONS_JS);
@@ -2337,6 +2340,105 @@ test('options: a v2 server that refuses the bind reports its own reason, not the
     assert.deepEqual(binds.map((b) => b.scheme), ['v2', 'v1']);
     assert.match(document.getElementById('netModeState').textContent, /connection token is required/);
     assert.doesNotMatch(document.getElementById('netModeState').textContent, /update the BrowserPlug/);
+  } finally {
+    window.close();
+  }
+});
+
+// --- A usage read that got no answer: a stuck connection, not a sign-in problem -----------
+// The store marks it `stalled` once its request has run out its timeout. Options says the
+// browser is holding a stuck connection and to restart it, and offers no sign-in button.
+
+test('options: Anthropic and OpenAI sign-in lines say "not answering" for a stalled read, with and without older numbers', async () => {
+  const answers = {
+    getClaudeUsage: { ok: false, stalled: true, error: 'claude.ai did not answer in 15 s' },
+    getOpenAIUsage: { ok: true, stalled: true, stale: true, error: 'chatgpt.com did not answer in 15 s',
+      session: { percent: 5, windowName: '5-hour' } },
+  };
+  const { window, document } = await initOptions({
+    seed: { anthropicDisplayMode: 'client', openaiDisplayMode: 'tab' },
+    sendMessage: async (msg) => (msg && answers[msg.action]
+      ? { success: true, data: answers[msg.action] } : { success: false, error: 'stub' }),
+  });
+  await flush();
+  try {
+    const line = (id) => ({
+      dot: document.getElementById(id + 'AuthDot').className,
+      text: document.getElementById(id + 'AuthText').textContent,
+      help: document.getElementById(id + 'AuthHelp').textContent,
+      signIn: document.getElementById(id + 'SignIn').hidden,
+    });
+    const a = line('anthropic');
+    assert.equal(a.dot, 'token-state-dot bad');
+    assert.equal(a.text, 'claude.ai is not answering BrowserPlug.');
+    assert.match(a.help, /^claude\.ai did not answer in 15 s\. If claude\.ai opens normally in a tab/);
+    assert.match(a.help, /restart the browser to clear it\. Until then the popup shows no claude\.ai usage\.$/);
+    assert.equal(a.signIn, true, 'signing in does nothing for a stuck connection');
+    const o = line('openai');
+    assert.equal(o.dot, 'token-state-dot bad');
+    assert.equal(o.text, 'chatgpt.com is not answering BrowserPlug.');
+    assert.match(o.help, /^chatgpt\.com did not answer in 15 s\. If chatgpt\.com opens normally in a tab/);
+    assert.match(o.help, /keeps showing the last numbers it got\.$/, 'older numbers still draw');
+    assert.equal(o.signIn, true);
+  } finally {
+    window.close();
+  }
+});
+
+// ---- Closed shadow roots (Advanced): the switch for reading them --------------------------
+
+test('options: the Closed shadow roots card is in Advanced, off, and says what turning it on exposes', async () => {
+  const { window } = await initOptions();
+  try {
+    const advanced = window.document.getElementById('pane-advanced');
+    const box = advanced.querySelector('#readClosedShadowRoots');
+    assert.ok(box, 'the checkbox is not in the Advanced pane');
+    assert.equal(box.checked, false, 'off by default');
+    const card = box.closest('.card');
+    const text = card.textContent.replace(/\s+/g, ' ');
+    assert.match(card.querySelector('h2').textContent, /Closed shadow roots/);
+    assert.match(text, /Read closed shadow roots/);
+    // the trade-off, plainly: other extensions' overlays, a password manager, account emails
+    assert.match(text, /other browser extensions draw their overlays in closed shadow roots/i);
+    assert.match(text, /password manager/i);
+    assert.match(text, /account\s+emails/i);
+    assert.match(text, /reach the AI agent/i);
+    // what the switch does not cover
+    assert.match(text, /covers closed roots only/);
+    assert.match(text, /open shadow roots are always read/);
+    assert.match(text, /page_screenshot shows overlay pixels whatever the setting/);
+    assert.match(text, /page_eval runs any code the agent sends/);
+    assert.match(text, /Off by default/);
+    assert.match(text, /this browser\s+only and is not synced/);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: the switch is stored in storage.local, not storage.sync, under the key the background reads', async () => {
+  const { window, store, local } = await initOptions();
+  try {
+    setChecked(window, 'readClosedShadowRoots', true);
+    await flush();
+    assert.equal(local.readClosedShadowRoots, true);
+    assert.equal('readClosedShadowRoots' in store, false, 'Sync would carry an "on" to the user\'s other profiles');
+    setChecked(window, 'readClosedShadowRoots', false);
+    await flush();
+    assert.equal(local.readClosedShadowRoots, false);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: the box shows what is stored, and Reset to defaults turns it off', async () => {
+  const { window, local } = await initOptions({ seedLocal: { readClosedShadowRoots: true } });
+  try {
+    assert.equal(window.document.getElementById('readClosedShadowRoots').checked, true);
+    window.document.getElementById('resetDefaults').click();
+    await flush();
+    await flush();
+    assert.equal('readClosedShadowRoots' in local, false, 'storage.sync.clear() does not reach storage.local');
+    assert.equal(window.document.getElementById('readClosedShadowRoots').checked, false);
   } finally {
     window.close();
   }

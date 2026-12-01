@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Names the page chooses</title>
+<!--
+  A page can name things. In Chromium a <form> answers form.openOrClosedShadowRoot with its
+  control of that name (a RadioNodeList when two share it), form.tagName with <input
+  name="tagName">, and document.host is the element named "host". Read off the instance, those
+  answers make a snapshot of this page throw, and a click scoped to row A takes the decoy
+  image for a shadow host. Used by tests/integration/test_shadow_dom.py.
+-->
+</head>
+<body>
+<button id="pay" type="button">Pay now</button>
+<form id="f">
+  <input name="openOrClosedShadowRoot"><input name="openOrClosedShadowRoot">
+  <input name="tagName" value="x">
+  <button id="inform" type="button">In the form</button>
+</form>
+<div id="rowB"><button id="delB" type="button">Delete B</button></div>
+<div id="rowA"><button id="delA" type="button">Delete A</button><img name="host" id="decoy" alt=""></div>
+<x-open id="o"></x-open>
+<script>
+window.__clicked = '';
+for (const id of ['delA', 'delB']) {
+  document.getElementById(id).addEventListener('click', () => { window.__clicked += id; });
+}
+customElements.define('x-open', class extends HTMLElement {
+  connectedCallback() {
+    this.attachShadow({ mode: 'open' }).innerHTML = '<button id="inside" type="button">Inside the root</button>';
+  }
+});
+</script>
+</body>
+</html>

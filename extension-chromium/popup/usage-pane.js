@@ -89,6 +89,21 @@
 
   const heat = (pct) => (clampPct(pct) >= 80 ? 'hot' : '');
 
+  // A store marks a read `stalled` when the browser sent it and heard nothing back for the
+  // store's whole timeout. The cause seen so far is a dead connection the browser keeps
+  // reusing for the extension's requests while the site's own tabs load fine; signing in
+  // does nothing for it, a browser restart clears it.
+  const stallAdvice = (host) => `If ${host} opens normally in a tab, the browser is holding a stuck `
+    + 'connection for BrowserPlug\'s requests; restart the browser to clear it.';
+  function stalledCard(title, usage, host) {
+    const c = card(title, { tone: 'denied', text: 'no answer' });
+    c.appendChild(note(`${usage.error}. ${stallAdvice(host)}`));
+    return c;
+  }
+  const staleNote = (usage, host) => note(usage.stalled
+    ? `Last refresh: ${usage.error}; these numbers are the previous reading. ${stallAdvice(host)}`
+    : 'Last refresh failed; these numbers are the previous reading.');
+
   // ---- Anthropic --------------------------------------------------------------
   function anthropicCard(s) {
     const AV = view('AnthropicView');
@@ -103,6 +118,7 @@
       const c = peakLine(card('Anthropic', { tone: 'unknown', text: 'signed out' }), AV, opts);
       return c.querySelector('.meter, .usage-note') ? c : null;
     }
+    if (usage.ok === false && usage.stalled) return peakLine(stalledCard('Anthropic', usage, 'claude.ai'), AV, opts);
     if (usage.ok === false || !(usage.session || usage.weekly)) {
       const c = card('Anthropic', { tone: 'denied', text: usage.ok === false ? 'unavailable' : 'no data' });
       c.appendChild(note(usage.ok === false
@@ -120,7 +136,7 @@
       c.appendChild(meter('Week', usage.weekly.percent, windowRight(usage.weekly), heat(usage.weekly.percent),
         windowColor('weekly')));
     }
-    if (usage.stale) c.appendChild(note('Last refresh failed; these numbers are the previous reading.'));
+    if (usage.stale) c.appendChild(staleNote(usage, 'claude.ai'));
     peakLine(c, AV, opts);
     if (AV && AV.buildUsageChart && (usage.sessionWindow || (!usage.session && usage.weeklyWindow))) {
       const chart = AV.buildUsageChart(usage, { showWeekly: !!usage.weekly });
@@ -154,6 +170,7 @@
       return c;
     }
     if (usage.signedOut) return null;
+    if (usage.ok === false && usage.stalled) return stalledCard('OpenAI', usage, 'chatgpt.com');
     if (usage.ok === false || !(usage.session || usage.weekly)) {
       const c = card('OpenAI', { tone: 'denied', text: 'unavailable' });
       const n = note(`Account usage unavailable: ${usage.error || 'fetch failed'}. Sign in at `);
@@ -184,7 +201,7 @@
         ? `Limit reached (${usage.reachedType}); requests are being refused.`
         : 'Limit reached; requests are being refused.'));
     }
-    if (usage.stale) c.appendChild(note('Last refresh failed; these numbers are the previous reading.'));
+    if (usage.stale) c.appendChild(staleNote(usage, 'chatgpt.com'));
     const OV = view('OpenAIView');
     const chart = OV && OV.buildUsageChart ? OV.buildUsageChart(usage) : null;
     if (chart) {
@@ -213,6 +230,8 @@
     } else if (!usage) {
       c = card('GitHub Copilot', { tone: 'unknown', text: 'waiting' });
       c.appendChild(note('Waiting for github.com… the first reading arrives with the next refresh.'));
+    } else if (usage.ok === false && usage.stalled) {
+      c = stalledCard('GitHub Copilot', usage, 'github.com');
     } else if (usage.ok === false) {
       c = card('GitHub Copilot', { tone: 'denied', text: 'unavailable' });
       const n = note(`Copilot usage unavailable: ${usage.error || 'fetch failed'}. Sign in at `);
@@ -243,7 +262,7 @@
         chart.classList.add('usage-chart');
         c.appendChild(chart);
       }
-      if (usage.stale) c.appendChild(note('Last refresh failed; these numbers are the previous reading.'));
+      if (usage.stale) c.appendChild(staleNote(usage, 'github.com'));
     }
     // One line per connected VS Code window: what its Copilot Chat is doing now.
     for (const r of rows) {
@@ -270,6 +289,7 @@
       return c;
     }
     if (usage.signedOut) return null;
+    if (usage.ok === false && usage.stalled) return stalledCard('Mistral AI', usage, 'admin.mistral.ai');
     if (usage.ok === false) {
       const c = card('Mistral AI', { tone: 'denied', text: 'unavailable' });
       const n = note(`Usage unavailable: ${usage.error || 'fetch failed'}. Sign in at `);
@@ -303,7 +323,7 @@
       chart.classList.add('usage-chart');
       c.appendChild(chart);
     }
-    if (usage.stale) c.appendChild(note('Last refresh failed; these numbers are the previous reading.'));
+    if (usage.stale) c.appendChild(staleNote(usage, 'admin.mistral.ai'));
     return c;
   }
 

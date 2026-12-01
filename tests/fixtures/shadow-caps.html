@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shadow DOM limits fixture</title>
+<!--
+  One page, four ways to run the shadow DOM walk into one of its limits. Pick one with
+  ?case=depth|roots|scan|records. Used by tests/integration/test_shadow_dom.py, which reads
+  back the sentence each limit produces.
+
+    depth    12 roots nested inside one another (the walk enters 10)
+    roots    1005 hosts, each with an open root (the walk enters 1000)
+    scan     100,010 plain elements, then one host with a root (the walk scans 100,000)
+    records  a card list and 19,950 filler elements, which fit the records budget, then a card
+             list inside a root, which does not (the records pass looks at 20,000)
+    records-light  a card list and 20,050 filler elements, no root at all (the document alone
+             is past the records budget)
+    records-quoted  four cards in a root whose host id holds a quote and a space
+    records-root  three nav divs in the document and six cards inside a root (a bare `div`
+             item selector finds the nav, so the root has to travel with it)
+
+  Every case has something past its limit that a test can name: the depth case ends in a
+  .deep-spinner, the roots case in #b1004, the scan case in #beyond.
+-->
+</head>
+<body>
+<h1>Shadow DOM limits fixture</h1>
+<div id="front-box"><button id="front" type="button">Front button</button></div>
+<div id="stage"></div>
+<script>
+(function () {
+  const stage = document.getElementById('stage');
+  const kind = new URLSearchParams(location.search).get('case') || 'depth';
+  const host = () => { const h = document.createElement('div'); stage.appendChild(h); return h; };
+
+  if (kind === 'depth') {
+    let h = host();
+    for (let i = 1; i <= 12; i++) {
+      const root = h.attachShadow({ mode: 'open' });
+      root.innerHTML = '<button type="button">Level ' + i + '</button><div class="next"></div>' +
+        (i === 12 ? '<div class="deep-spinner">Loading</div>' : '');
+      h = root.querySelector('.next');
+    }
+  } else if (kind === 'roots') {
+    for (let i = 0; i < 1005; i++) {
+      const h = host();
+      h.attachShadow({ mode: 'open' }).innerHTML =
+        '<button type="button" id="b' + i + '">Root ' + i + '</button>';
+    }
+  } else if (kind === 'scan') {
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < 100010; i++) frag.appendChild(document.createElement('i'));
+    stage.appendChild(frag);
+    host().attachShadow({ mode: 'open' }).innerHTML = '<button type="button" id="beyond">Beyond the scan</button>';
+  } else if (kind === 'records-root') {
+    stage.innerHTML = '<div class="nav"><div>Home</div><div>About</div><div>Shop</div></div>';
+    host().attachShadow({ mode: 'open' }).innerHTML = Array.from({ length: 6 }, (_, i) =>
+      '<div><a href="/p' + i + '">Product number ' + i + ' long title</a><span>' + (10 + i) + ',00 zł</span></div>').join('');
+    stage.lastChild.id = 'grid-host';
+  } else if (kind === 'records-quoted') {
+    // an id with a quote and a space: cssPath escapes it as #a\"b\ c, and that is what the
+    // server prints in root="..." for the agent to pass back
+    const h = host();
+    h.id = 'a"b c';
+    h.attachShadow({ mode: 'open' }).innerHTML = Array.from({ length: 4 }, (_, i) =>
+      '<div class="card"><a href="/p' + i + '">Product number ' + i + ' long title</a><span>' + (10 + i) + ',00 zł</span></div>').join('');
+  } else if (kind === 'records' || kind === 'records-light') {
+    const cards = (n) => Array.from({ length: n }, (_, i) =>
+      '<li><a href="/p/' + i + '"><h3>Phone ' + i + '</h3></a><span>' + (100 + i) + ',99 zł</span></li>').join('');
+    const list = document.createElement('ul');
+    list.innerHTML = cards(8);
+    stage.appendChild(list);
+    const filler = document.createElement('div');
+    for (let i = 0; i < (kind === 'records' ? 19950 : 20050); i++) filler.appendChild(document.createElement('i'));
+    stage.appendChild(filler);
+    if (kind === 'records') host().attachShadow({ mode: 'open' }).innerHTML = '<ul>' + cards(6) + '</ul>';
+  }
+})();
+</script>
+</body>
+</html>

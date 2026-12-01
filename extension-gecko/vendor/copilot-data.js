@@ -32,21 +32,35 @@
   const SIGNED_OUT = 'not signed in to github.com';
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const JSON_GET = { credentials: 'include', headers: { accept: 'application/json' } };
+  // Each request gives up after REQUEST_TIMEOUT_MS. One that never answers would keep the
+  // store's single in-flight read pending for good: every later get() joins it, the popup
+  // draws no usage, and Options stays on "Checking…" until the extension reloads.
+  const REQUEST_TIMEOUT_MS = 15000;
+  const timedFetch = (url, init) =>
+    fetch(url, Object.assign({ signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }, init));
+  // A body that does not parse is "no body", and for a signed-out profile that is the usual
+  // answer. A body the request's own timeout cut off is not: it says nothing about the sign-in,
+  // so it is passed on to be read as the stall it is. Swallowed, it would read as signed out,
+  // wiping the cached numbers and hiding the card.
+  const bodyOrNull = (r) => r.json().catch((err) => {
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw err;
+    return null;
+  });
 
   // ---- network ------------------------------------------------------------
 
   async function fetchLogin() {
-    const r = await fetch(LOGIN_URL, JSON_GET);
+    const r = await timedFetch(LOGIN_URL, JSON_GET);
     if (r.status === 404) throw new Error(SIGNED_OUT);
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const j = await r.json().catch(() => null);
+    const j = await bodyOrNull(r);
     const login = j && (j.currentUserLogin || (j.currentUser && j.currentUser.login));
     if (!login) throw new Error(SIGNED_OUT);
     return String(login);
   }
 
   async function fetchEntitlementRaw() {
-    const r = await fetch(ENTITLEMENT_URL, JSON_GET);
+    const r = await timedFetch(ENTITLEMENT_URL, JSON_GET);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }
@@ -175,14 +189,17 @@
       inflight = doFetch()
         .then(res => { cache = res; failure = null; record(res); return attach(res); })
         .catch(err => {
-          const message = String((err && err.message) || err);
+          // A timeout is a request the browser sent and never heard back on: `stalled`,
+          // which the views answer with "restart the browser" rather than "sign in".
+          const stalled = !!err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+          const message = stalled ? `github.com did not answer in ${REQUEST_TIMEOUT_MS / 1000} s` : String((err && err.message) || err);
           // A failed refresh keeps the last good numbers, flagged stale. A sign-out
           // does not: those numbers belong to an account this browser has left.
           let answer;
           if (cache && cache.ok && message !== SIGNED_OUT) {
-            answer = attach(Object.assign({}, cache, { stale: true, error: message }));
+            answer = attach(Object.assign({}, cache, { stale: true, error: message, stalled }));
           } else {
-            cache = { ok: false, error: message, signedOut: message === SIGNED_OUT, fetchedAt: Date.now() };
+            cache = { ok: false, error: message, signedOut: message === SIGNED_OUT, stalled, fetchedAt: Date.now() };
             answer = cache;
           }
           failure = { at: Date.now(), answer };

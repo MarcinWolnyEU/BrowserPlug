@@ -173,6 +173,17 @@
   // from admin.mistral.ai, but the session is made at chat.mistral.ai.
   function authState(data, failure) {
     const reason = String((data && data.error) || failure || '');
+    // No answer at all within the store's timeout: a stuck browser connection, not a
+    // sign-in problem (the Usage pane explains it the same way).
+    if (data && data.stalled) {
+      return {
+        tone: 'bad', signIn: false,
+        text: 'admin.mistral.ai is not answering BrowserPlug.',
+        help: `${reason}. If admin.mistral.ai opens normally in a tab, the browser is holding a stuck connection `
+          + 'for BrowserPlug\'s requests; restart the browser to clear it. Until then the popup '
+          + (data.ok ? 'keeps showing the last numbers it got.' : 'shows no Mistral usage.'),
+      };
+    }
     if (data && data.ok) {
       if (data.stale) {
         return {

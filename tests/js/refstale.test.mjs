@@ -50,6 +50,8 @@ function loadArming(queue) {
     // Declared outside the sliced region in the product (it sits next to getApiSupport,
     // its reader). The slice ASSIGNS it, which is the behaviour under test.
     let CONTENT_DOC_ID_SUPPORT = null;
+    // the user's switch for closed shadow roots, read from storage.local by the product
+    const readClosedRoots = async () => false;
     const getAutomationSrc = async () => 'AUTOSRC';
     const executeScriptWithRetry = async (tabId, details) => {
       __calls.push({ tabId, frameId: details.frameId });
@@ -272,6 +274,8 @@ function loadCompile(transport) {
   // eslint-disable-next-line no-new-func
   const mod = new Function('__transport', '__calls', `
     let CONTENT_DOC_ID_SUPPORT = null;
+    // the user's switch for closed shadow roots, read from storage.local by the product
+    const readClosedRoots = async () => false;
     const getAutomationSrc = async () => 'AUTOSRC';
     const executeScriptWithRetry = async (tabId, details) => {
       __calls.push(details);

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shadow DOM fixture</title>
+<!--
+  A page built from web components, the shape that reads as "no controls" to a walk that stops at a root's edge:
+  every interesting element lives inside a shadow root, so querySelectorAll, closest and
+  contains stop at the host. Used by tests/integration/test_shadow_dom.py.
+
+    #light-btn        a plain button in the document (the control case)
+    x-card#card1      OPEN root: #name input, #ro readonly input, "Add item" button that
+                      appends an <li> to the list INSIDE the root, a disabled fieldset
+    x-card#card2      OPEN root holding a nested x-inner whose root holds a link
+    x-closed#closed   CLOSED root with a "Secret" button
+    x-btn#submit      OPEN root whose content is a <style> and then the bare TEXT NODE "Submit order"
+    div#status        OPEN root with no content until the button is clicked, then the bare text
+                      node "Saved successfully"
+    x-size#s1, #s2    two copies of one component, each with a radio group named "size"
+    x-late#late       a root attached 1.5 s after load, holding 50 elements (the element count)
+    x-note#note       OPEN root inside an <article>: the text "Version 1" and a "Bump" button
+                      that rewrites it INSIDE the root (the read cache test; the markdown
+                      extraction carries open roots, body.innerText does not)
+-->
+<style>body { font-family: sans-serif; margin: 16px; } x-card, x-closed { display: block; margin: 8px 0; padding: 8px; border: 1px solid #aaa; }</style>
+</head>
+<body>
+<h1>Shadow DOM fixture</h1>
+<button id="light-btn" type="button">Light button</button>
+<x-card id="card1"></x-card>
+<x-card id="card2" nested></x-card>
+<x-closed id="closed"></x-closed>
+<x-btn id="submit" role="button" tabindex="0"></x-btn>
+<div id="status"></div>
+<x-size id="s1"></x-size>
+<x-size id="s2"></x-size>
+<x-late id="late"></x-late>
+<article>
+  <h2>Release notes</h2>
+  <p>The notes below are rendered by a component, so their text lives inside a shadow root. This paragraph
+  exists so that the page has an article for the extractor to find, with enough ordinary text around the
+  component to count as content rather than as page chrome.</p>
+  <x-note id="note"></x-note>
+</article>
+<script>
+customElements.define('x-inner', class extends HTMLElement {
+  connectedCallback() {
+    this.attachShadow({ mode: 'open' }).innerHTML = '<a id="deep-link" href="/deep">Deep link</a>';
+  }
+});
+customElements.define('x-card', class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: 'open' });
+    if (this.hasAttribute('nested')) {
+      root.innerHTML = '<p>Nested card</p><x-inner></x-inner>';
+      return;
+    }
+    root.innerHTML = `
+      <label for="name">Name</label><input id="name" type="text">
+      <input id="ro" type="text" value="fixed" readonly aria-label="Fixed id">
+      <button id="add" type="button">Add item</button>
+      <ul id="list"></ul>
+      <fieldset disabled><button id="locked" type="button">Locked button</button></fieldset>`;
+    root.getElementById('add').addEventListener('click', () => {
+      const li = document.createElement('li');
+      li.textContent = 'Item';
+      root.getElementById('list').appendChild(li);
+    });
+  }
+});
+customElements.define('x-note', class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: 'open' });
+    root.innerHTML = '<p id="msg">Version 1</p><button id="bump" type="button">Bump</button>';
+    root.getElementById('bump').addEventListener('click', () => {
+      root.getElementById('msg').textContent = 'Version 2 after the bump';
+    });
+  }
+});
+customElements.define('x-btn', class extends HTMLElement {
+  connectedCallback() {
+    this.attachShadow({ mode: 'open' }).innerHTML = '<style>:host { display: inline-block; cursor: pointer }</style>Submit order';
+    this.addEventListener('click', () => {
+      document.getElementById('status').shadowRoot.textContent = 'Saved successfully';
+    });
+  }
+});
+customElements.define('x-size', class extends HTMLElement {
+  connectedCallback() {
+    this.attachShadow({ mode: 'open' }).innerHTML =
+      '<label><input type="radio" name="size" value="s"> Small</label>' +
+      '<label><input type="radio" name="size" value="m" checked> Medium</label>';
+  }
+});
+customElements.define('x-late', class extends HTMLElement {
+  connectedCallback() {
+    setTimeout(() => {
+      this.attachShadow({ mode: 'open' }).innerHTML = '<p>Late content ready</p>' + '<i></i>'.repeat(50);
+    }, 1500);
+  }
+});
+document.getElementById('status').attachShadow({ mode: 'open' });
+
+customElements.define('x-closed', class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: 'closed' });
+    root.innerHTML = '<button id="secret" type="button">Secret</button><span>closed content</span>';
+  }
+});
+</script>
+</body>
+</html>

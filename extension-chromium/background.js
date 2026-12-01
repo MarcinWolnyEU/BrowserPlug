@@ -12,7 +12,7 @@
  * mechanisms (injection, screenshots, body capture, clipboard, proxy) are adapted per
  * the chromium design doc.
  */
-importScripts('shim.js', 'config.js', 'toolbar-icon.js', 'scheme-probe.js', 'connection-journal.js', 'vendor/mlkem.js', 'ws-crypto.js', 'body-censor.js', 'token-trust.js', 'vendor/period-history.js', 'vendor/anthropic-data.js', 'vendor/openai-data.js', 'vendor/copilot-data.js', 'vendor/mistral-data.js', 'vendor/kilocode-modelnames-data.js', 'vendor/usage-sampler.js');
+importScripts('shim.js', 'config.js', 'toolbar-icon.js', 'scheme-probe.js', 'connection-journal.js', 'vendor/mlkem.js', 'ws-crypto.js', 'body-censor.js', 'closed-roots.js', 'token-trust.js', 'vendor/period-history.js', 'vendor/anthropic-data.js', 'vendor/openai-data.js', 'vendor/copilot-data.js', 'vendor/mistral-data.js', 'vendor/kilocode-modelnames-data.js', 'vendor/usage-sampler.js');
 
 // SINGLE CONNECTION CONSTRAINT: Only one WebSocket connection to MCP server allowed
 let websocket = null;
@@ -2404,10 +2404,14 @@ async function actWait(tabId, step, frameId) {
         let tabLoading = false;
         try { tabLoading = (await browser.tabs.get(tabId)).status === 'loading'; } catch (e) {}
         if (!tabLoading) {
+          // An absence is only as good as the walk that found it: when that walk hit a shadow
+          // DOM limit, what it did not read may still hold the element, so the limits ride
+          // the success and the server says so.
           return last.scopeMissing
             ? { ok: true, matched: 'scope-gone', scopeMissing: last.scopeMissing,
-                elapsedMs: Date.now() - start, url: last.url }
-            : { ok: true, matched: last.matched, elapsedMs: Date.now() - start, url: last.url };
+                elapsedMs: Date.now() - start, url: last.url, shadowLimits: last.shadowLimits || undefined }
+            : { ok: true, matched: last.matched, elapsedMs: Date.now() - start, url: last.url,
+                shadowLimits: last.shadowLimits || undefined };
         }
       }
     } catch (e) {
@@ -2425,6 +2429,8 @@ async function actWait(tabId, step, frameId) {
     requestedTimeoutMs: timeoutMs,
     predicateError: obs.predicateError || undefined,
     injectError: (last && last.injectError) || undefined,
+    // the shadow DOM limits the polls hit: a selector that never matched may sit past one
+    shadowLimits: obs.shadowLimits || undefined,
     waitedFor: {
       selector: checkArgs.selector, text_contains: checkArgs.textContains,
       url_contains: checkArgs.urlContains, predicate: checkArgs.predicate, gone: checkArgs.gone,
@@ -3334,7 +3340,7 @@ async function runAutomation(tabId, method, methodArgs, frameId) {
   { const nav = TAB_NAV.get(tabId) || {}; nav.invokeSentAt = Date.now(); TAB_NAV.set(tabId, nav); }
   const results = await executeScriptWithRetry({
     target, world: 'ISOLATED',
-    func: (m, a, o) => {
+    func: (m, a, o, c) => {
       if (o) {
         a.predicateFn = function () {
           if (o.syntaxError) throw new SyntaxError(o.syntaxError);
@@ -3342,9 +3348,9 @@ async function runAutomation(tabId, method, methodArgs, frameId) {
           return o.truth;
         };
       }
-      return window.__browserplugAuto.invoke(m, a);
+      return window.__browserplugAuto.invoke(m, a, { readClosedRoots: c === true });
     },
-    args: [method, methodArgs || {}, outcome]
+    args: [method, methodArgs || {}, outcome, await readClosedRoots()]
   });
   const out = (results && results.length > 0 && results[0])
     ? results[0].result
@@ -3498,6 +3504,17 @@ const READ_THIN_CHARS = 1000;
 // parent, so it never comes between two elements: Defuddle looks at the elements just
 // before and after a heading. The helpers capture window and document because the
 // observer and listeners call back after the driver returns.
+//
+// A MutationObserver on the document does not see inside shadow roots, so the cache also
+// observes every root it can find when it starts watching (open ones, and closed ones
+// through chrome.dom.openOrClosedShadowRoot, which Chromium gives an extension's content
+// scripts), read through the prototype's accessors and accepted only when it is a document
+// fragment, because a page can name a form's control openOrClosedShadowRoot. A root attached
+// after that raises no mutation on the document: it is noticed on
+// the next hit, which walks the roots again and counts a changed set as a changed page. That
+// walk costs one pass over the document per hit, bounded like the toolkit's (automation.js):
+// 10 levels of nesting, 1000 roots, 100000 elements scanned. A root past one of those is not
+// watched, and the read says which limit it hit (shadowLimits, worded by response_hints.py).
 const READ_CACHE_TTL_MS = 120000;
 const READ_CACHE_MAX_CHARS = 2000000;
 
@@ -3515,6 +3532,7 @@ function readWindowParams(data) {
 async function runContentRead(readTabId, data) {
   const format = data.format || 'markdown';
   const p = readWindowParams(data);
+  const closedRoots = await readClosedRoots();
   const target = { tabId: readTabId };
   if (data.frameId !== undefined && data.frameId !== null) target.frameIds = [data.frameId];
 
@@ -3524,7 +3542,7 @@ async function runContentRead(readTabId, data) {
     // bundle injected and the driver run again without that exit.
     // A probe still RUNS Defuddle: what it saves is context, not CPU; the length
     // has to be the length of the very extraction the next call would return.
-    const markdownDriver = function (scope, offset, maxChars, probeOnly, thin, needLib, cacheTtl, cacheMax) {
+    const markdownDriver = function (scope, offset, maxChars, probeOnly, thin, needLib, cacheTtl, cacheMax, closedRoots) {
       // The extraction cache (READ_CACHE_TTL_MS has the rules). A func cannot close over
       // anything, so these helpers are written out in each driver, identically: whichever
       // driver runs first in a document builds the object both use. Bump rev when the
@@ -3533,12 +3551,14 @@ async function runContentRead(readTabId, data) {
       function __fxReadCache() {
         var w = window, d = document, c = w.__browserplugReadCache;
         if (c && c.doc === d) {
-          if (c.rev === 1) return c;
+          if (c.rev === 3 && c.closed === (closedRoots === true)) return c;
           try { c.drop(); } catch (e) {}
         }
-        c = { doc: d, rev: 1, entries: {}, totals: {}, watching: false };
+        c = { doc: d, rev: 3, closed: closedRoots === true, entries: {}, totals: {}, watching: false, roots: null, limits: [] };
         c.unwatch = function () {
           c.watching = false;
+          c.roots = null;
+          c.limits = [];
           try { c.obs.disconnect(); } catch (e) {}
           w.removeEventListener('resize', c.drop);
           d.removeEventListener('load', c.onLoad, true);
@@ -3552,11 +3572,43 @@ async function runContentRead(readTabId, data) {
           for (var i = 0; i < recs.length; i++) if (!__fxScriptChurn(recs[i], d)) { c.drop(); return; }
           for (var k in c.entries) if (!c.entries[k].scriptBlind) delete c.entries[k];
         };
+        c.shadowRoots = function () {
+          var out = [], scanned = 0, deep = 0, many = 0, spent = false;
+          (function walk(scope, depth) {
+            var els;
+            try { els = scope.querySelectorAll('*'); } catch (e) { return; }
+            for (var i = 0; i < els.length; i++) {
+              if (scanned >= 100000) { spent = true; return; }
+              scanned++;
+              var r = __fxShadowRoot(els[i]);
+              if (!r) continue;
+              if (depth >= 10) { deep++; continue; }
+              if (out.length >= 1000) { many++; continue; }
+              out.push(r);
+              walk(r, depth + 1);
+            }
+          })(d, 0);
+          c.limits = [];
+          if (deep) c.limits.push({ limit: 'depth', cap: 10, count: deep });
+          if (many) c.limits.push({ limit: 'roots', cap: 1000, count: many });
+          if (spent) c.limits.push({ limit: 'scan', cap: 100000 });
+          return out;
+        };
+        c.shadowMoved = function () {
+          var rs = c.shadowRoots();
+          if (!c.roots || rs.length !== c.roots.size) return true;
+          for (var i = 0; i < rs.length; i++) if (!c.roots.has(rs[i])) return true;
+          return false;
+        };
         c.watch = function () {
           if (c.watching) return;
           try {
+            var opts = { subtree: true, childList: true, attributes: true, characterData: true };
             c.obs = c.obs || new MutationObserver(c.onMutations);
-            c.obs.observe(d, { subtree: true, childList: true, attributes: true, characterData: true });
+            c.obs.observe(d, opts);
+            c.roots = new Set();
+            var rs = c.shadowRoots();
+            for (var i = 0; i < rs.length; i++) { c.roots.add(rs[i]); c.obs.observe(rs[i], opts); }
             w.addEventListener('resize', c.drop);
             d.addEventListener('load', c.onLoad, true);
             c.watching = true;
@@ -3572,6 +3624,46 @@ async function runContentRead(readTabId, data) {
         c.resume = function () { if (Object.keys(c.entries).length) c.watch(); };
         w.__browserplugReadCache = c;
         return c;
+      }
+      function __fxNative(name, proto) {
+        for (var p = proto; p; p = Object.getPrototypeOf(p)) {
+          var x = Object.getOwnPropertyDescriptor(p, name);
+          if (x) return x.get || null;
+        }
+        return null;
+      }
+      var __fxShadowHosts = ' article aside blockquote body div footer h1 h2 h3 h4 h5 h6 header main nav p section span ';
+      function __fxShadowRoot(el) {
+        // read through the prototype's accessors, never off the instance: a page names things, and
+        // <form><input name="openOrClosedShadowRoot"> answers that property with a control
+        try {
+          var g = __fxShadowRoot.g;
+          if (!g) g = __fxShadowRoot.g = {
+            closed: __fxNative('openOrClosedShadowRoot', Element.prototype),   // never defined in Chromium
+            open: __fxNative('shadowRoot', Element.prototype),
+            type: __fxNative('nodeType', Node.prototype),
+            name: __fxNative('localName', Element.prototype),
+            dom: typeof chrome !== 'undefined' && chrome.dom && typeof chrome.dom.openOrClosedShadowRoot === 'function'
+              ? chrome.dom : null
+          };
+          // only an element an author root can be attached to is asked (a custom element, or one
+          // of the built-ins on the HTML list): chrome.dom costs about 8 microseconds a call, and
+          // the other call can only answer no
+          var n = g.name ? g.name.call(el) : '';
+          if (!n || (n.indexOf('-') < 1 && __fxShadowHosts.indexOf(' ' + n + ' ') < 0)) return null;
+          var isRoot = function (x) { return !!x && !!g.type && g.type.call(x) === 11 && typeof x.querySelectorAll === 'function'; };
+          var r = g.open ? g.open.call(el) : null;
+          if (!isRoot(r)) {
+            r = null;
+            // a closed root only when the user has allowed it (closed-roots.js); chrome.dom costs six times
+            // an open read, so it is asked only about an element whose own answer was no
+            if (closedRoots === true) {
+              if (g.closed) r = g.closed.call(el);
+              else if (g.dom) r = g.dom.openOrClosedShadowRoot(el);
+            }
+          }
+          return isRoot(r) ? r : null;
+        } catch (e) { return null; }
       }
       function __fxInertScript(n) {
         if (!n || n.nodeName !== 'SCRIPT' || n.firstChild) return false;
@@ -3593,7 +3685,10 @@ async function runContentRead(readTabId, data) {
       }
       function __fxCacheGet(c, key) {
         var e = c.entries[key];
-        if (e && Date.now() - e.at < cacheTtl) return e;
+        if (e && Date.now() - e.at < cacheTtl) {
+          if (c.watching && c.shadowMoved()) { c.drop(); return null; }
+          return e;
+        }
         delete c.entries[key];
         return null;
       }
@@ -3693,7 +3788,8 @@ async function runContentRead(readTabId, data) {
                  wordCount: r.wordCount || undefined, totalChars: w.totalChars, content: w.content,
                  offset: w.offset, requestedOffset: w.requestedOffset, offsetClamped: w.offsetClamped,
                  probe: w.probe, docMetrics: m, pageState: __fxPageState(),
-                 cached: cached || undefined, contentChanged: changed };
+                 cached: cached || undefined, contentChanged: changed,
+                 shadowLimits: __fxC.limits.length ? __fxC.limits : undefined };
       } catch (e) {
         // The Defuddle-failure fallback is the branch a CSP or a bundle crash lands
         // on, so it needs the clamp and the metrics just as much; and it gets
@@ -3711,7 +3807,7 @@ async function runContentRead(readTabId, data) {
       const res = await browser.scripting.executeScript({
         target, world: 'ISOLATED', func: markdownDriver,
         args: [data.scope ? String(data.scope) : null, p.offset, p.maxChars, p.probeOnly, READ_THIN_CHARS,
-               needLib, READ_CACHE_TTL_MS, READ_CACHE_MAX_CHARS]
+               needLib, READ_CACHE_TTL_MS, READ_CACHE_MAX_CHARS, closedRoots]
       });
       return res && res[0] && res[0].result;
     };
@@ -3724,17 +3820,19 @@ async function runContentRead(readTabId, data) {
     return r || { ok: false, error: 'no result from read driver' };
   }
 
-  const textHtmlDriver = function (scope, offset, maxChars, format, probeOnly, thin, cacheTtl, cacheMax) {
+  const textHtmlDriver = function (scope, offset, maxChars, format, probeOnly, thin, cacheTtl, cacheMax, closedRoots) {
     // The same cache helpers as markdownDriver's, line for line.
     function __fxReadCache() {
       var w = window, d = document, c = w.__browserplugReadCache;
       if (c && c.doc === d) {
-        if (c.rev === 1) return c;
+        if (c.rev === 3 && c.closed === (closedRoots === true)) return c;
         try { c.drop(); } catch (e) {}
       }
-      c = { doc: d, rev: 1, entries: {}, totals: {}, watching: false };
+      c = { doc: d, rev: 3, closed: closedRoots === true, entries: {}, totals: {}, watching: false, roots: null, limits: [] };
       c.unwatch = function () {
         c.watching = false;
+        c.roots = null;
+        c.limits = [];
         try { c.obs.disconnect(); } catch (e) {}
         w.removeEventListener('resize', c.drop);
         d.removeEventListener('load', c.onLoad, true);
@@ -3748,11 +3846,43 @@ async function runContentRead(readTabId, data) {
         for (var i = 0; i < recs.length; i++) if (!__fxScriptChurn(recs[i], d)) { c.drop(); return; }
         for (var k in c.entries) if (!c.entries[k].scriptBlind) delete c.entries[k];
       };
+      c.shadowRoots = function () {
+        var out = [], scanned = 0, deep = 0, many = 0, spent = false;
+        (function walk(scope, depth) {
+          var els;
+          try { els = scope.querySelectorAll('*'); } catch (e) { return; }
+          for (var i = 0; i < els.length; i++) {
+            if (scanned >= 100000) { spent = true; return; }
+            scanned++;
+            var r = __fxShadowRoot(els[i]);
+            if (!r) continue;
+            if (depth >= 10) { deep++; continue; }
+            if (out.length >= 1000) { many++; continue; }
+            out.push(r);
+            walk(r, depth + 1);
+          }
+        })(d, 0);
+        c.limits = [];
+        if (deep) c.limits.push({ limit: 'depth', cap: 10, count: deep });
+        if (many) c.limits.push({ limit: 'roots', cap: 1000, count: many });
+        if (spent) c.limits.push({ limit: 'scan', cap: 100000 });
+        return out;
+      };
+      c.shadowMoved = function () {
+        var rs = c.shadowRoots();
+        if (!c.roots || rs.length !== c.roots.size) return true;
+        for (var i = 0; i < rs.length; i++) if (!c.roots.has(rs[i])) return true;
+        return false;
+      };
       c.watch = function () {
         if (c.watching) return;
         try {
+          var opts = { subtree: true, childList: true, attributes: true, characterData: true };
           c.obs = c.obs || new MutationObserver(c.onMutations);
-          c.obs.observe(d, { subtree: true, childList: true, attributes: true, characterData: true });
+          c.obs.observe(d, opts);
+          c.roots = new Set();
+          var rs = c.shadowRoots();
+          for (var i = 0; i < rs.length; i++) { c.roots.add(rs[i]); c.obs.observe(rs[i], opts); }
           w.addEventListener('resize', c.drop);
           d.addEventListener('load', c.onLoad, true);
           c.watching = true;
@@ -3768,6 +3898,46 @@ async function runContentRead(readTabId, data) {
       c.resume = function () { if (Object.keys(c.entries).length) c.watch(); };
       w.__browserplugReadCache = c;
       return c;
+    }
+    function __fxNative(name, proto) {
+      for (var p = proto; p; p = Object.getPrototypeOf(p)) {
+        var x = Object.getOwnPropertyDescriptor(p, name);
+        if (x) return x.get || null;
+      }
+      return null;
+    }
+    var __fxShadowHosts = ' article aside blockquote body div footer h1 h2 h3 h4 h5 h6 header main nav p section span ';
+    function __fxShadowRoot(el) {
+      // read through the prototype's accessors, never off the instance: a page names things, and
+      // <form><input name="openOrClosedShadowRoot"> answers that property with a control
+      try {
+        var g = __fxShadowRoot.g;
+        if (!g) g = __fxShadowRoot.g = {
+          closed: __fxNative('openOrClosedShadowRoot', Element.prototype),   // never defined in Chromium
+          open: __fxNative('shadowRoot', Element.prototype),
+          type: __fxNative('nodeType', Node.prototype),
+          name: __fxNative('localName', Element.prototype),
+          dom: typeof chrome !== 'undefined' && chrome.dom && typeof chrome.dom.openOrClosedShadowRoot === 'function'
+            ? chrome.dom : null
+        };
+        // only an element an author root can be attached to is asked (a custom element, or one
+        // of the built-ins on the HTML list): chrome.dom costs about 8 microseconds a call, and
+        // the other call can only answer no
+        var n = g.name ? g.name.call(el) : '';
+        if (!n || (n.indexOf('-') < 1 && __fxShadowHosts.indexOf(' ' + n + ' ') < 0)) return null;
+        var isRoot = function (x) { return !!x && !!g.type && g.type.call(x) === 11 && typeof x.querySelectorAll === 'function'; };
+        var r = g.open ? g.open.call(el) : null;
+        if (!isRoot(r)) {
+          r = null;
+          // a closed root only when the user has allowed it (closed-roots.js); chrome.dom costs six times
+          // an open read, so it is asked only about an element whose own answer was no
+          if (closedRoots === true) {
+            if (g.closed) r = g.closed.call(el);
+            else if (g.dom) r = g.dom.openOrClosedShadowRoot(el);
+          }
+        }
+        return isRoot(r) ? r : null;
+      } catch (e) { return null; }
     }
     function __fxInertScript(n) {
       if (!n || n.nodeName !== 'SCRIPT' || n.firstChild) return false;
@@ -3789,7 +3959,10 @@ async function runContentRead(readTabId, data) {
     }
     function __fxCacheGet(c, key) {
       var e = c.entries[key];
-      if (e && Date.now() - e.at < cacheTtl) return e;
+      if (e && Date.now() - e.at < cacheTtl) {
+        if (c.watching && c.shadowMoved()) { c.drop(); return null; }
+        return e;
+      }
       delete c.entries[key];
       return null;
     }
@@ -3862,12 +4035,12 @@ async function runContentRead(readTabId, data) {
              totalChars: w.totalChars, content: w.content, offset: w.offset,
              requestedOffset: w.requestedOffset, offsetClamped: w.offsetClamped, probe: w.probe,
              docMetrics: m, pageState: __fxPageState(), cached: cached || undefined,
-             contentChanged: changed };
+             contentChanged: changed, shadowLimits: __fxC.limits.length ? __fxC.limits : undefined };
   };
   const res = await browser.scripting.executeScript({
     target, world: 'ISOLATED', func: textHtmlDriver,
     args: [data.scope ? String(data.scope) : null, p.offset, p.maxChars, format, p.probeOnly, READ_THIN_CHARS,
-           READ_CACHE_TTL_MS, READ_CACHE_MAX_CHARS]
+           READ_CACHE_TTL_MS, READ_CACHE_MAX_CHARS, closedRoots]
   });
   return (res && res[0] && res[0].result) || { ok: false, error: 'no result from read driver' };
 }
@@ -5619,6 +5792,18 @@ function describeRequestBody(requestBody, contentType, includeBinary) {
   return none('A request body was sent but the browser exposed no readable bytes for it (e.g. a file/blob upload)');
 }
 
+// ---- closed shadow roots (Options > Advanced; the logic is closed-roots.js) ----
+// The user's switch for reading closed shadow roots, read from storage.local and kept current
+// by storage.onChanged, so a change applies to the next call with no reload. It goes to the
+// page with every automation call and every read; off, or unreadable, means open roots only.
+// A read made with the switch in one position is not served in the other (the cache keeps the
+// position it was made under).
+const CLOSED_ROOTS = globalThis.BrowserplugClosedRoots
+  ? globalThis.BrowserplugClosedRoots.createReader(browser) : null;
+async function readClosedRoots() {
+  try { return CLOSED_ROOTS ? await CLOSED_ROOTS.get() : false; } catch (e) { return false; }
+}
+
 // ---- body censorship glue (Options > General; the logic is body-censor.js) ----
 // requests.get_content returns bodies raw unless the user opted in: the "censor secrets"
 // toggle and/or custom patterns. The settings are read on EVERY get, so a change applies
@@ -6000,6 +6185,10 @@ async function handleTestAction(id, action, data) {
         await handleValidateUISync(id, data);
         break;
 
+      case 'test.set_closed_roots':
+        await handleSetClosedRoots(id, data);
+        break;
+
 
       default:
         sendError(id, 'UNKNOWN_ACTION', `Unknown test action: ${action}`);
@@ -6085,6 +6274,18 @@ async function handleGetStorageValues(id, data) {
     sendResponse(id, 'test.get_storage_values', storageConfig);
   } catch (error) {
     sendError(id, 'STORAGE_ERROR', `Failed to get storage values: ${error.message}`);
+  }
+}
+
+// Switch the reading of closed shadow roots on or off, as the Options > Advanced checkbox does
+// (storage.local; the reader in closed-roots.js hears it through storage.onChanged).
+async function handleSetClosedRoots(id, data) {
+  try {
+    const enabled = !!(data && data.enabled === true);
+    await browser.storage.local.set({ [globalThis.BrowserplugClosedRoots.KEY]: enabled });
+    sendResponse(id, 'test.set_closed_roots', { enabled });
+  } catch (error) {
+    sendError(id, 'STORAGE_ERROR', `Failed to set the closed roots switch: ${error.message}`);
   }
 }
 

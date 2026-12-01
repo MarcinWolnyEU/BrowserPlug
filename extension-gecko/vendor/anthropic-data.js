@@ -14,12 +14,18 @@
   const API = 'https://claude.ai/api';
   const SESSION_WINDOW_MS = 5 * 3600e3;   // the "5-hour" session budget window
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // Each request gives up after REQUEST_TIMEOUT_MS. One that never answers would keep the
+  // store's single in-flight read pending for good: every later get() joins it, the popup
+  // draws no usage, and Options stays on "Checking…" until the extension reloads.
+  const REQUEST_TIMEOUT_MS = 15000;
+  const timedFetch = (url, init) =>
+    fetch(url, Object.assign({ signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }, init));
 
   // ---- network + parse ----------------------------------------------------
   let orgId = null;
 
   async function apiJson(path) {
-    const r = await fetch(API + path, { credentials: 'include', headers: { accept: 'application/json' } });
+    const r = await timedFetch(API + path, { credentials: 'include', headers: { accept: 'application/json' } });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }
@@ -152,7 +158,10 @@
       inflight = doFetch()
         .then(res => { cache = res; failure = null; record(res); return attach(res); })
         .catch(err => {
-          const message = String(err.message || err);
+          // A timeout is a request the browser sent and never heard back on: `stalled`,
+          // which the views answer with "restart the browser" rather than "sign in".
+          const stalled = !!err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+          const message = stalled ? `claude.ai did not answer in ${REQUEST_TIMEOUT_MS / 1000} s` : String(err.message || err);
           let answer;
           if (isSignedOut(message)) {
             // claude.ai answers 401/403 when the profile has no session. Those numbers
@@ -162,9 +171,9 @@
             cache = { ok: false, error: message, signedOut: true, fetchedAt: Date.now() };
             answer = Object.assign({}, cache);
           } else if (cache && cache.ok) {
-            answer = attach(Object.assign({}, cache, { stale: true, error: message }));
+            answer = attach(Object.assign({}, cache, { stale: true, error: message, stalled }));
           } else {
-            cache = { ok: false, error: message, fetchedAt: Date.now() };
+            cache = { ok: false, error: message, stalled, fetchedAt: Date.now() };
             answer = Object.assign({}, cache);
           }
           failure = { at: Date.now(), answer };

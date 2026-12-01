@@ -186,32 +186,70 @@ def screenshot_warning(text: str, tab_id: Optional[int] = None) -> str:
     return text
 
 
+# Every character a line splitter breaks on, not just \n: the response is read as lines, and a
+# page chooses names, labels and values. One that carried a break could start a line of its own
+# ("Shadow DOM limit reached: ...", "- e999 button ...") that the server did not write.
+_LINE_BREAKS = re.compile("[\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029]+")
+
+
+def one_line(value: Any) -> str:
+    """`value` as text with every line break turned into a space."""
+    return _LINE_BREAKS.sub(" ", str(value))
+
+
+def clean_strings(value: Any, keep: Any = ()) -> Any:
+    """A copy of `value` with every string made one line (`one_line`), nested or not.
+
+    A result from the extension is full of strings the page chose, and printing any one of
+    them raw lets it start a line of its own. This is applied once, where a result enters its
+    response, rather than at each field that is printed, so a field added later is covered.
+    `keep` names keys whose value is content the page sent for the agent to read (page_read's
+    body): those keep their breaks. Keys and everything that is not a string are left as they are.
+    """
+    if isinstance(value, str):
+        return one_line(value)
+    if isinstance(value, dict):
+        return {k: (v if k in keep else clean_strings(v, keep)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clean_strings(v, keep) for v in value]
+    return value
+
+
 def fmt_element(el: Dict[str, Any]) -> str:
     """One compact line per snapshot element."""
-    ref = el.get("ref", "?")
-    role = el.get("role", "generic")
-    name = (el.get("name") or "").replace("\n", " ")
+    ref = one_line(el.get("ref", "?"))
+    role = one_line(el.get("role", "generic"))
+    name = one_line(el.get("name") or "")
     line = f"- {ref} {role} \"{name}\""
     val = el.get("value")
     if val is not None:
         if isinstance(val, bool):
             line += " checked" if val else " unchecked"
         elif val != "":
-            sval = str(val).replace("\n", " ")
+            sval = one_line(val)
             if len(sval) > 80:
                 sval = sval[:80] + "…"
             line += f' value="{sval}"'
     if el.get("enabled") is False:
         line += " [disabled]"
+    if el.get("readonly"):
+        line += " [readonly]"
     if el.get("visible") is False:
         line += " [hidden]"
     if el.get("expanded") is not None:
-        line += f" [expanded={el['expanded']}]"
+        line += f" [expanded={one_line(el['expanded'])}]"
     if el.get("dupCount"):
         line += f" (x{el['dupCount']} identical)"
+    # An element inside a shadow root has no `sel=`: its selector only means something inside
+    # that root, while the target resolver tries the document first, so `button` or `#save`
+    # would act on the page's own element of that name, and without a word about it. The host
+    # is named instead, and the ref (the line's first token) is the exact handle.
+    host = el.get("shadowHost")
     sel = el.get("selector")
-    if sel:
-        line += f" sel={sel}"
+    if host:
+        line += f" in-shadow-of={one_line(host)}"
+    elif sel:
+        line += f" sel={one_line(sel)}"
     return line
 
 
@@ -223,7 +261,7 @@ def price_str(p: Optional[Dict[str, Any]]) -> str:
     """
     if not p:
         return ""
-    text = str(p.get("text") or "").strip()
+    text = one_line(p.get("text") or "").strip()
     val = p.get("value")
     if val is None:
         return text
@@ -251,23 +289,34 @@ def fmt_records(r: Dict[str, Any]) -> List[str]:
         bits.append(f"{r['ambiguousCount']} AMBIGUOUS")
     how = det.get("method", "?")
     sel = det.get("itemSelector")
-    detail = f"detected as {sel}" if sel else "detected"
+    root = det.get("root")
+    detail = f"detected as {one_line(sel)}" if sel else "detected"
     if how == "item_selector":
-        detail = f"item_selector {sel}"
+        detail = f"item_selector {one_line(sel)}"
+    elif root and sel:
+        # cards inside a shadow root: the selector alone is tried in the document first
+        detail += f" in the shadow root of {one_line(root)}: pass root=\"{one_line(root)}\" with item_selector=\"{one_line(sel)}\""
     elif det.get("containerSelector"):
-        detail += f" under {det['containerSelector']}"
+        detail += f" under {one_line(det['containerSelector'])}"
     lines.append(f"Records ({', '.join(bits)}) — {detail}")
     if det.get("lowConfidence"):
         lines.append(f"  LOW CONFIDENCE: {det['lowConfidence']}")
     if how == "auto" and det.get("runnerUp"):
         ru = det["runnerUp"]
-        lines.append(f"  (runner-up pattern: {ru.get('count')}x {ru.get('selector')}; "
-                     f'pass item_selector="..." if that is the one you meant)')
+        ru_sel, ru_root = ru.get("selector"), ru.get("root")
+        if ru_sel and ru_root:
+            how_to = (f" in the shadow root of {one_line(ru_root)}: pass root=\"{one_line(ru_root)}\" "
+                      f"with item_selector=\"{one_line(ru_sel)}\" if that is the one you meant")
+        elif ru_sel:
+            how_to = '; pass item_selector="..." if that is the one you meant'
+        else:
+            how_to = "; no selector reaches it"
+        lines.append(f"  (runner-up pattern: {ru.get('count')}x {one_line(ru_sel or 'unnamed')}{how_to})")
     for rec in r.get("records", []):
         i = rec.get("index", "?")
-        title = (rec.get("title") or "").replace("\n", " ").strip()
+        title = one_line(rec.get("title") or "").strip()
         if not title:
-            title = (rec.get("text") or "")[:80].strip() or "(no title)"
+            title = one_line(rec.get("text") or "")[:80].strip() or "(no title)"
         parts = [f'{i} "{title}"']
         if rec.get("ambiguous"):
             # Each candidate with the words beside it on the page, so the agent can pick
@@ -297,7 +346,10 @@ def fmt_records(r: Dict[str, Any]) -> List[str]:
 
 
 def compact(obj: Any) -> str:
-    return json.dumps(obj, separators=(",", ":"), default=str, ensure_ascii=False)
+    text = json.dumps(obj, separators=(",", ":"), default=str, ensure_ascii=False)
+    # json.dumps escapes \n and \r but leaves NEL and the two Unicode separators raw, and a line
+    # splitter breaks on them. Their JSON escapes mean the same thing, so the data is unchanged.
+    return text.replace("\x85", "\\u0085").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
 def content_changed_note(r: Dict[str, Any], tool: str) -> str:

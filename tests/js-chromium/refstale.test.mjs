@@ -63,6 +63,8 @@ function loadArming(queue, frames) {
     // Chromium injects TWICE per runAutomation: files= to ensure the toolkit is present,
     // then func= to invoke it. Only the second carries a payload, and it arrives wrapped
     // in an InjectionResult ({result}), unlike gecko's bare value.
+    // the user's switch for closed shadow roots, read from storage.local by the product
+    const readClosedRoots = async () => false;
     const executeScriptWithRetry = async (opts) => {
       if (opts.files) return [{}];
       __calls.push({ frameId: opts.target.frameIds ? opts.target.frameIds[0] : undefined });
@@ -329,6 +331,8 @@ function loadCompile({ toggle = true, execute } = {}) {
     const ensureUserScriptWorld = async () => {};
     let CONTENT_DOC_ID_SUPPORT = null;
     const TAB_NAV = new Map();   // runAutomation stamps nav.invokeSentAt (see loadArming)
+    // the user's switch for closed shadow roots, read from storage.local by the product
+    const readClosedRoots = async () => false;
     const executeScriptWithRetry = async (opts) => {
       if (opts.files) return [{}];
       __calls.push(opts);
