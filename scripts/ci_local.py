@@ -412,7 +412,9 @@ ACTIONS: dict[str, ActionSpec] = {
         "from the action's release notes"),
     "astral-sh/setup-uv": ActionSpec(
         "setup-uv", frozenset({"version", "python-version"}),
-        frozenset({"68559e99cc807c1eb7e9238fd43a15bba460eec2"}),
+        frozenset({"68559e99cc807c1eb7e9238fd43a15bba460eec2",
+                   # v10.4.0: no change to the variables or PATH it sets
+                   "1db35dd8eee11c5894872e0b383ae6c406cf738d"}),
         "the variables and PATH entries it sets, from its release notes or the 'Set UV_...' and "
         "'Added ... to the path' lines of a CI log, against SETUP_ENV"),
     "actions/setup-node": ActionSpec(
