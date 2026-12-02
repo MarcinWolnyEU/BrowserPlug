@@ -5,7 +5,7 @@ The files below are vendored into the extension packages and keep their own lice
 Every component listed here is licensed under the MIT License, whose full text follows
 the list.
 
-1. defuddle 0.19.4, extension-*/vendor/defuddle.js
+1. defuddle 0.19.13, extension-*/vendor/defuddle.js
    Copyright (c) 2025 Steph Ango (@kepano)
    https://github.com/kepano/defuddle
    Shipped as npm's dist/index.full.js with the three innerHTML patches described in

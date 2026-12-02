@@ -50,9 +50,9 @@ ROOT_FILES = ("build_xpi.py", "patch_defuddle.py", "LICENSE", "NOTICE", "THIRD-P
 # README's claim is what AMO review actually checks.
 DEFUDDLE = {
     "path": "vendor/defuddle.js",
-    "version": "0.19.4",
-    "upstream_sha256": "af3405fbab6971f85ad9912f7b4dba4d0889900efe5d93638df7d3f23278ebc1",
-    "sha256": "ea90c7c25dff64abc481303aa20f29277079c3515ecfede101574a52d3e9dc01",
+    "version": "0.19.13",
+    "upstream_sha256": "efcd7f6cd3e8f8a7ffd3760e2f60def4f08435bde83c11d44bc2e59c024c26d9",
+    "sha256": "8f24668c14dafacdcd3d3a5c8e5268f36abedfb3eefae0d51c0852902f58365d",
 }
 
 README_TEMPLATE = """# BrowserPlug {version} — source for AMO review
