@@ -1,5 +1,5 @@
 """End-to-end check of server/tor on a real Linux, run INSIDE a container by
-tests/docker/run_tor_linux.py (.tmp/dev-docs/tor.md, "Testing on Linux").
+tests/docker/run_tor_linux.py (.tmp/dev-docs/tor.md, "Testing").
 
 Stdlib only. It downloads the real Tor Expert Bundle, so it needs the network, and it
 asserts rather than skips: any failed step is a non-zero exit with the step named.

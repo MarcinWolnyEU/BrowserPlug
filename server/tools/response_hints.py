@@ -108,7 +108,7 @@ FRAMES_LEAD_NO_MATCH = ("The target matched nothing in the top document — it m
 # classifies on. It is matched, never rewritten: tests/unit/test_browser_routing.py
 # pins that exact string by EQUALITY, and tool_outcome.fail() must hand its argument
 # back byte-identical. The guidance is therefore appended at the response seam
-# (_error_of), where the text an agent reads is assembled.
+# (BrowserCalls.error_of), where the text an agent reads is assembled.
 NO_BROWSER_MARKER = "No extension connection available"
 
 NO_BROWSER_GUIDANCE = (

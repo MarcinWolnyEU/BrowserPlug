@@ -6145,7 +6145,8 @@ async function handleRequestsAction(id, action, data) {
 
 // Test helper action handler
 //
-// The eight test.* actions read popup/options state and open tabs on request. Production
+// The five test.* actions read popup, options and storage state and set the closed-roots
+// switch. Production
 // ships config.js with BUILD_CONFIG = null; only the chromium harness bakes
 // testMode: true into its per-session copy of the extension, so a Web Store install
 // refuses them and a WebSocket peer cannot change that (nothing on the wire writes

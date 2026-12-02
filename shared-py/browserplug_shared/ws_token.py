@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The extension WebSocket's shared token: where it comes from and where it lives.
 
-Deliberately stdlib-only and free of any project import: `gen_ws_token.py` loads this
-module directly (no `server/__init__.py`, hence no websockets/uvicorn/mcp) so the
-rotation tool runs under any Python.
+Deliberately stdlib-only, importing nothing outside `browserplug_shared`: `gen_ws_token.py`
+imports this module without the server package (no `server/__init__.py`, hence no
+websockets/uvicorn/mcp) so the rotation tool runs under any Python.
 
 Resolution order (see `resolve_token`):
 

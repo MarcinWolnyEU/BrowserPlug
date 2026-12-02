@@ -16,8 +16,8 @@ master has 256 bits and needs no stretching; a short value pinned with
 BROWSERPLUG_WS_TOKEN does, because every device secret is a deterministic function of it
 and a recorded handshake lets an attacker test guesses offline.
 
-Loaded both as `browserplug_shared.device_tokens` and as a bare module by gen_ws_token.py, like
-ws_token.py, so it imports nothing from the project.
+gen_ws_token.py imports it without the server package, like ws_token.py, so it imports
+nothing outside the standard library.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """
 Unit tests for the per-hop command timing lifecycle behind last_command.timings.
 
-The cycle (see .tmp/connection-map.md):
+The cycle (see .tmp/dev-docs/connection-map.md):
   tools/call POST arrives      -> record_command() opens mcp_call (recv stamp)
   first WS command dispatched  -> note_command_sent() stamps ws_sent_at (ONCE)
   last WS answer arrives       -> send_request_and_wait() stamps ws_ack_at

@@ -850,8 +850,9 @@ async function updateConnections() {
     const label = c.label || 'Unknown';
 
     // Row head: an icon column, the name over its detail line, the activity time at
-    // the end. The name is the first <span> in the row on purpose: it carries the
-    // tooltip, and that is where a hover (and popup.test.mjs) looks for it.
+    // the end. The name is the `.conn-name` span: it carries the tooltip, and that is
+    // where a hover (and popup.test.mjs) looks for it. An extension row's first <span>
+    // is the icon wrapper.
     const header = document.createElement('div');
     header.className = 'conn-head';
     header.appendChild(rowIcon(c));

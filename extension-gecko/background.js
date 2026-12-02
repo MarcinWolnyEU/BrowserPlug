@@ -7013,7 +7013,8 @@ async function handleRequestsAction(id, action, data) {
 
 // Test helper action handler
 //
-// The eight test.* actions read popup/options state and open tabs on request. They ship in
+// The five test.* actions read popup, options and storage state and set the closed-roots
+// switch. They ship in
 // the release package because the Firefox harness installs the very .xpi users get, so the
 // gate is a runtime one: the harness seeds testPort AND testHostname into storage.sync
 // before Firefox first starts (firefox_test_utils._test_storage_config), and a normal

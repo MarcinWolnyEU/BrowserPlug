@@ -2,10 +2,13 @@
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""Runs tests/docker/tor_smoke.py inside a Linux container (.tmp/dev-docs/tor.md, "Testing on Linux").
+"""Runs tests/docker/tor_smoke.py inside a Linux container (.tmp/dev-docs/tor.md, "Testing").
 
     uv run --script tests/docker/run_tor_linux.py                       # linux/amd64
-    uv run --script tests/docker/run_tor_linux.py --platform linux/386  # the i686 bundle
+    uv run --script tests/docker/run_tor_linux.py --platform linux/386  # a 32-bit userland
+
+linux/386 does not select the i686 bundle: the container runs on the host's x86_64 kernel,
+so platform.machine() reports x86_64 and bundle.select() picks the x86_64 bundle.
 
 The repo is mounted read-only and the container is removed afterwards. The smoke test
 downloads the real Tor bundle and talks to the real Tor network, so it takes a few minutes.
