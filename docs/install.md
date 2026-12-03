@@ -1,19 +1,19 @@
 # Installing BrowserPlug
 
 The README's quick start is the short path. This guide adds the alternatives, every client,
-starting the server at login and troubleshooting. The store listings on addons.mozilla.org and
-the Chrome Web Store are in review, so for now every install is from source.
+starting the server at login and troubleshooting. The server runs from a checkout of this
+repository; the extension comes from your browser's store.
 
 ## Prerequisites
 
 - Python 3.11 or 3.12 for the server (its dependency block asks for `>=3.11,<3.13`). 3.13 and
-  later are not supported yet. The launcher, `control.py`, `build_xpi.py` and
+  later are not supported yet. The launcher, `control.py` and
   `gen_ws_token.py` use only the standard library and run on 3.10 or later, `preflight.py` on
   3.9 or later.
 - pip, inside a virtual environment. Upgrade it first: the pip that ships with Python 3.12 is
   too old for `--requirements-from-script`.
 - Optional: [uv](https://docs.astral.sh/uv/getting-started/installation/), in place of the venv.
-- Firefox Developer Edition 140 or later, or Chrome, Edge or Brave 138 or later. Zen and
+- Firefox 140 or later, or Chrome, Edge, Brave or Naver Whale 138 or later. Zen and
   LibreWolf run the Firefox extension; [browsers.md](browsers.md#supported-versions) has the
   versions.
 
@@ -82,56 +82,26 @@ A client config copied from a Windows machine does not work here. `python server
 reports it as broken, with a note that it was written for Windows, because its `C:\...` paths
 cannot exist on a Mac. Register BrowserPlug again with this machine's paths.
 
-## Building the packages
+## The server package
 
-```bash
-python build_xpi.py
-```
-
-It writes `dist/firefox/browserplug@marcinwolny.net.xpi` and
-`dist/chrome/browserplug-chromium.zip`, with `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES`
-inside each. Rebuild after every change to an extension tree.
-
-```bash
-python build_server_zip.py
-```
-
-writes `dist/packages/browserplug-server.zip`: `server/`, `launcher/` and `shared-py/` plus the
-README and the three licence files, all under one `server-package/` folder. It leaves out
-bytecode, logs, the managed Tor install and any local state. `make package` builds all three
-files where `make` is installed.
-
-A release carries the same zip as `browserplug-server-<version>.zip`. Its layout matches the
-checkout's, so the paths in this guide apply under `server-package/`. It holds no tests,
-extension sources or build scripts.
+A release carries `browserplug-server-<version>.zip`: `server/`, `launcher/` and `shared-py/`
+plus the README and the three licence files, all under one `server-package/` folder. Its layout
+matches the checkout's, so the paths in this guide apply under `server-package/`. It holds no
+tests, extension sources or build scripts, and leaves out bytecode, logs, the managed Tor
+install and any local state. `python build_server_zip.py` makes the same zip from a checkout,
+as `dist/packages/browserplug-server.zip`.
 
 ## Firefox
 
-Use Firefox Developer Edition. A build from source is unsigned, and release and beta Firefox
-lock `xpinstall.signatures.required` on, so they load it only as a temporary add-on that is gone
-after a restart. Developer Edition, Nightly, ESR and unbranded builds honor the preference.
-Download it from <https://www.mozilla.org/firefox/developer/>.
+Install BrowserPlug from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/browserplug/). The store copy is signed, so release
+Firefox, Developer Edition, Nightly and ESR all keep it across restarts. Zen and LibreWolf
+install it from the same page.
 
-1. In `about:config`, accept the warning and set `xpinstall.signatures.required` to `false`.
-2. In `about:addons`, open the gear menu, choose Install Add-on From File and pick
-   `dist/firefox/browserplug@marcinwolny.net.xpi`.
+## Chrome, Edge, Brave and Whale
 
-On macOS the app is `Firefox Developer Edition.app`; the steps are the same. Once a store
-listing is approved, release Firefox installs the signed extension from it. A build from
-source loads only in Developer Edition or Nightly.
-
-The extension stays installed across restarts. For development, `about:debugging#/runtime/this-firefox`
-▸ Load Temporary Add-on ▸ `extension-gecko/manifest.json` gives a Reload button and a console
-until the next restart. Do not keep it next to the installed copy: both have the same ID.
-
-## Chrome, Edge and Brave
-
-1. Open `chrome://extensions` (`edge://extensions`, `brave://extensions`).
-2. Turn on Developer mode.
-3. Click Load unpacked and pick `extension-chromium/`, or a folder you unzipped
-   `browserplug-chromium.zip` into. Chrome loads folders, not zips.
-
-After a code change, press Reload on the extension's card.
+- Chrome and Brave: [Chrome Web Store](https://chromewebstore.google.com/detail/browserplug/mfiaeoflaepchfclanddegejibplgefd)
+- Edge: [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/aocmiocnkmcinklhhgehgajmghamogjo)
+- Naver Whale: [Whale Store](https://store.whale.naver.com/detail/oepafegkokefdllehmiecacailkeocni)
 
 `page_eval` needs "Allow user scripts" on the extension's Details page, and only you can turn
 it on. Without it every other tool works and `page_eval` returns
@@ -151,8 +121,8 @@ gh attestation verify browserplug-<version>.xpi --repo MarcinWolnyEU/browserplug
 
 The second command needs the [GitHub CLI](https://cli.github.com/) and confirms that GitHub
 Actions built the file from this repository. To check offline against the bundle, add
-`--bundle browserplug-<version>.intoto.jsonl`. The XPI on a release is the unsigned build; see
-[Firefox](#firefox) for what that means.
+`--bundle browserplug-<version>.intoto.jsonl`. The XPI on a release is unsigned, so release
+Firefox will not keep it; install the signed copy from [Firefox Add-ons](#firefox).
 
 ## Registering MCP clients
 
@@ -353,7 +323,7 @@ ports out of these scripts ([server.md](server.md#ports) says why).
 | `claude mcp get browserplug` does not report it as connected | Run `python server/preflight.py`; it names the step that failed. |
 | `python server/preflight.py` says a client config "was written for Windows" (macOS and Linux) | The config was copied from a Windows machine. Register BrowserPlug again with this machine's paths ([On macOS](#on-macos)). |
 | On macOS a client reports `uv: command not found`, or exits at once | The client was started from the Dock and has no Homebrew on its `PATH`. Register uv by absolute path ([On macOS](#on-macos)). |
-| Firefox does not keep the extension after a restart | You are on release or beta Firefox. Use Developer Edition with `xpinstall.signatures.required` set to `false`. |
+| Firefox does not keep the extension after a restart | It was loaded as a temporary add-on or from an unsigned XPI. Install it from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/browserplug/). |
 | `page_eval` returns `EVAL_UNAVAILABLE` on Chrome, Edge or Brave | Turn on "Allow user scripts" on the extension's Details page. |
 | A `proxy` argument is refused | Proxy routing is off until you allow it ([proxy-and-tor.md](proxy-and-tor.md#turning-it-on)). |
 | Tools act on the wrong browser | Several browsers are connected. `browsers(action="list")` shows them and `browsers(action="use", target=<n>)` switches. Tab ids and snapshot refs do not carry over: run `tabs` or `page_snapshot` again. |

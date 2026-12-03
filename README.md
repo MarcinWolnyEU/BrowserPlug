@@ -15,6 +15,15 @@ https://github.com/user-attachments/assets/9fb5fd8d-544e-4fa6-9b7a-63190c4be59d
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 
+Just download the extension for your browser:
+
+[![Download from Chrome Web Store](https://img.shields.io/badge/Download-Chrome%20Web%20Store-4285F4?style=for-the-badge&logo=chromewebstore&logoColor=white)](https://chromewebstore.google.com/detail/browserplug/mfiaeoflaepchfclanddegejibplgefd)
+[![Download from Firefox Add-ons](https://img.shields.io/badge/Download-Firefox%20Add--ons-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white)](https://addons.mozilla.org/en-US/firefox/addon/browserplug/)
+[![Download from Microsoft Edge Add-ons](https://img.shields.io/badge/Download-Microsoft%20Edge-0078D7?style=for-the-badge&logo=data:image%2Fsvg%2Bxml;base64,PHN2ZyBmaWxsPSJ3aGl0ZSIgcm9sZT0iaW1nIiB2aWV3Qm94PSIwIDAgMjQgMjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI%2BPHRpdGxlPk1pY3Jvc29mdCBFZGdlPC90aXRsZT48cGF0aCBkPSJNMjEuODYgMTcuODZxLjE0IDAgLjI1LjEyLjEuMTMuMS4yNXQtLjExLjMzbC0uMzIuNDYtLjQzLjUzLS40NC41cS0uMjEuMjUtLjM4LjQybC0uMjIuMjNxLS41OC41My0xLjM0IDEuMDQtLjc2LjUxLTEuNi45MS0uODYuNC0xLjc0LjY0dC0xLjY3LjI0cS0uOSAwLTEuNjktLjI4LS44LS4yOC0xLjQ4LS43OC0uNjgtLjUtMS4yMi0xLjE3LS41My0uNjYtLjkyLTEuNDQtLjM4LS43Ny0uNTgtMS42LS4yLS44My0uMi0xLjY3IDAtMSAuMzItMS45Ni4zMy0uOTcuODctMS44LjE0Ljk1LjU1IDEuNzcuNDEuODIgMS4wMiAxLjUuNi42OCAxLjM4IDEuMjEuNzguNTQgMS42NC45Ljg2LjM2IDEuNzcuNTYuOTIuMiAxLjguMiAxLjEyIDAgMi4xOC0uMjQgMS4wNi0uMjMgMi4wNi0uNzJsLjItLjEuMi0uMDV6bS0xNS41LTEuMjdxMCAxLjEuMjcgMi4xNS4yNyAxLjA2Ljc4IDIuMDMuNTEuOTYgMS4yNCAxLjc3Ljc0LjgyIDEuNjYgMS40LTEuNDctLjItMi44LS43NC0xLjMzLS41NS0yLjQ4LTEuMzctMS4xNS0uODMtMi4wOC0xLjktLjkyLTEuMDctMS41OC0yLjMzVC4zNiAxNC45NFEwIDEzLjU0IDAgMTIuMDZxMC0uODEuMzItMS40OS4zMS0uNjguODMtMS4yMy41My0uNTUgMS4yLS45Ni42Ni0uNCAxLjM1LS42Ni43NC0uMjcgMS41LS4zOS43OC0uMTIgMS41NS0uMTIuNyAwIDEuNDIuMS43Mi4xMiAxLjQuMzUuNjguMjMgMS4zMi41Ny42My4zNSAxLjE2LjgzLS4zNSAwLS43LjA3LS4zMy4wNy0uNjUuMjN2LS4wMnEtLjYzLjI4LTEuMi43NC0uNTcuNDYtMS4wNSAxLjA0LS40OC41OC0uODcgMS4yNi0uMzguNjctLjY1IDEuMzktLjI3LjcxLS40MiAxLjQ0LS4xNS43Mi0uMTUgMS4zOHpNMTEuOTYuMDZxMS43IDAgMy4zMy4zOSAxLjYzLjM4IDMuMDcgMS4xNSAxLjQzLjc3IDIuNjIgMS45MyAxLjE4IDEuMTYgMS45OCAyLjcuNDkuOTQuNzYgMS45Ni4yOCAxIC4yOCAyLjA4IDAgLjg5LS4yMyAxLjctLjI0LjgtLjY5IDEuNDgtLjQ1LjY4LTEuMSAxLjIyLS42NC41My0xLjQ1Ljg4LS41NC4yNC0xLjExLjM2LS41OC4xMy0xLjE2LjEzLS40MiAwLS45Ny0uMDMtLjU0LS4wMy0xLjEtLjEyLS41NS0uMS0xLjA1LS4yOC0uNS0uMTktLjg0LS41LS4xMi0uMDktLjIzLS4yNC0uMS0uMTYtLjEtLjMzIDAtLjE1LjE2LS4zNS4xNi0uMi4zNS0uNS4yLS4yOC4zNi0uNjguMTYtLjQuMTYtLjk1IDAtMS4wNi0uNC0xLjk2LS40LS45MS0xLjA2LTEuNjQtLjY2LS43NC0xLjUyLTEuMjgtLjg2LS41NS0xLjc5LS44OS0uODQtLjMtMS43Mi0uNDQtLjg3LS4xNC0xLjc2LS4xNC0xLjU1IDAtMy4wNi40NVQuOTQgNy41NXEuNzEtMS43NCAxLjgxLTMuMTMgMS4xLTEuMzggMi41Mi0yLjM1UTYuNjggMS4xIDguMzcuNThxMS43LS41MiAzLjU4LS41MloiLz48L3N2Zz4%3D&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/aocmiocnkmcinklhhgehgajmghamogjo)
+[![Download from Naver Whale Store](https://img.shields.io/badge/Download-Naver%20Whale%20Store-03C75A?style=for-the-badge&logo=naver&logoColor=white)](https://store.whale.naver.com/detail/oepafegkokefdllehmiecacailkeocni)
+
+And tell your agent to `install me an MCP from https://github.com/MarcinWolnyEU/BrowserPlug`
+
 ## Capabilities
 
 With BrowserPlug connected, an MCP client can work in your browser:
@@ -77,10 +86,10 @@ which says it was never sent and is safe to retry.
 | MCP | Tools count | `tools/list` tokens | Tokens on loading wikipedia | Minimal wait time | Browser per-client | Browser mode | RAM usage, 1 client | RAM usage, 5 clients |
 |---|---|---|---|---|---|---|---|---|
 | BrowserPlug | 9 | 7,069 | 8,674 (`read="markdown"`) | 280 ms default, 125 ms with `wait="dom"`, 21 ms with `wait="load"` | No | Headed (your own browser) | 123 MiB | 198 MiB |
-| Playwright MCP | 25 | 6,796 | 56,424 (`browser_snapshot`) | 43 ms | Default yes | Default headed | 103 MiB | 518 MiB |
-| chrome-devtools-mcp | 30 | 9,931 | 69,418 (`take_snapshot`) | 134 ms | Default yes | Default headed | 120 MiB | 602 MiB |
-| Selenium MCP | 18 | 3,907 | 7,456 (`get_element_text` on `body`, text only) | 32 ms | Always yes | Default headed | 79 MiB | 397 MiB |
-| Firefox MCP (Mozilla) | 36 | 7,230 | 7,519 (`get_page_text`, text only) | 50 ms (`wait=interactive`, the default, returns at DOMContentLoaded) | Default yes; `--connect-existing` takes one client at a time | Default headed | 78 MiB | 391 MiB |
+| [Playwright MCP](https://github.com/microsoft/playwright-mcp) | 25 | 6,796 | 56,424 (`browser_snapshot`) | 43 ms | Default yes | Default headed | 103 MiB | 518 MiB |
+| [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) | 30 | 9,931 | 69,418 (`take_snapshot`) | 134 ms | Default yes | Default headed | 120 MiB | 602 MiB |
+| [Selenium MCP](https://github.com/angiejones/mcp-selenium) | 18 | 3,907 | 7,456 (`get_element_text` on `body`, text only) | 32 ms | Always yes | Default headed | 79 MiB | 397 MiB |
+| [Firefox MCP (Mozilla)](https://github.com/mozilla/firefox-mcp) | 36 | 7,230 | 7,519 (`get_page_text`, text only) | 50 ms (`wait=interactive`, the default, returns at DOMContentLoaded) | Default yes; `--connect-existing` takes one client at a time | Default headed | 78 MiB | 391 MiB |
 
 What it can reach:
 
@@ -133,9 +142,8 @@ Tor. [PRIVACY.md](PRIVACY.md) lists every host contacted and what is stored wher
 
 ## Quick start
 
-Store listings on addons.mozilla.org and the Chrome Web Store are in review; until they are
-approved, install from source. You need Git, **Python 3.11+** (the server runs on 3.11 or
-3.12), and Firefox Developer Edition 140+ or Chrome, Edge or Brave 138+.
+You need Git, **Python 3.11+** (the server runs on 3.11 or 3.12), and Firefox 140+ or
+Chrome, Edge, Brave or Naver Whale 138+.
 [docs/install.md](docs/install.md) has the details and the uv alternative.
 
 Windows and macOS are the tested platforms. The macOS runs were on macOS 27 on Apple Silicon,
@@ -163,22 +171,19 @@ py=~/.local/state/browserplug/venv/bin/python
 "$py" -m pip install --requirements-from-script server/server.py
 ```
 
-### 2. Build the extension
+### 2. Install the extension
 
-Run `build_xpi.py` with the venv's Python: `& $py build_xpi.py` in PowerShell,
-`"$py" build_xpi.py` elsewhere. It writes `dist/firefox/browserplug@marcinwolny.net.xpi` and
-`dist/chrome/browserplug-chromium.zip`.
+Install it from your browser's store:
 
-### 3. Load it into your browser
+- **Firefox, Zen, LibreWolf**: [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/browserplug/)
+- **Chrome, Brave**: [Chrome Web Store](https://chromewebstore.google.com/detail/browserplug/mfiaeoflaepchfclanddegejibplgefd)
+- **Edge**: [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/aocmiocnkmcinklhhgehgajmghamogjo)
+- **Naver Whale**: [Whale Store](https://store.whale.naver.com/detail/oepafegkokefdllehmiecacailkeocni)
 
-- **Firefox Developer Edition** (release Firefox does not keep unsigned extensions): set
-  `xpinstall.signatures.required` to `false` in `about:config`, then in `about:addons` choose
-  Install Add-on From File from the gear menu and pick the `.xpi`.
-- **Chrome, Edge or Brave**: in `chrome://extensions` turn on Developer mode, click Load
-  unpacked and pick `extension-chromium/`. For `page_eval`, also turn on "Allow user scripts"
-  in the extension's Details.
+On a Chromium browser, `page_eval` also needs "Allow user scripts" turned on in the
+extension's Details.
 
-### 4. Register it with your MCP client
+### 3. Register it with your MCP client
 
 For Claude Code, with the venv's Python from step 1 and your checkout's path:
 
@@ -188,7 +193,7 @@ claude mcp add --scope user browserplug -e BROWSERPLUG_SERVER_PYTHON=/abs/path/t
 
 Other clients, Codex and direct HTTP: [docs/install.md](docs/install.md#registering-mcp-clients).
 
-### 5. Check it
+### 4. Check it
 
 Start a new client session; its launcher starts the server, and within seconds the plug on the
 extension's toolbar button turns green. Ask the agent to list your open tabs. If anything
