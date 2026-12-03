@@ -341,3 +341,134 @@ test('createUsageStore: weekly-only reading still charts the week and has no ses
   assert.equal(a.weeklyHistory.length, 2);
   assert.ok(a.weeklyWindow);
 });
+
+// fetchUsage with the ambient fetch stubbed: org list, then the usage payload.
+function loadWithFetch(usagePayload, { tier = 'default_claude_ai', account = { email_address: 'me@example.org' }, calls = [] } = {}) {
+  const g = {};
+  g.globalThis = g;
+  new Function('globalThis', WEEKLY_SRC)(g);
+  const fake = async (url) => {
+    calls.push(String(url).replace(/^.*\/api/, ''));
+    if (/\/account$/.test(url)) {
+      if (!account) return { ok: false, status: 500, json: async () => ({}) };
+      return { ok: true, json: async () => account };
+    }
+    return { ok: true, json: async () => (/\/usage$/.test(url) ? usagePayload : [{ uuid: 'org-1', rate_limit_tier: tier }]) };
+  };
+  new Function('globalThis', 'fetch', SRC)(g, fake);
+  return g.AnthropicData;
+}
+
+test('fetchUsage marks a signed-in reading with no limits (Free plan) as noLimits', async () => {
+  const AU = loadWithFetch({ limits: [], five_hour: null, seven_day: null });
+  const r = await AU.fetchUsage();
+  assert.equal(r.ok, true);
+  assert.equal(r.noLimits, true);
+  assert.equal(r.session, null);
+  assert.equal(r.weekly, null);
+  assert.equal(r.plan, 'free');
+  assert.equal(r.accountEmail, 'me@example.org');
+});
+
+const EMPTY = { limits: [], five_hour: null, seven_day: null };
+
+test('fetchUsage: an email lookup that fails leaves accountEmail out and keeps the reading', async () => {
+  const AU = loadWithFetch(EMPTY, { account: null });
+  const r = await AU.fetchUsage();
+  assert.equal(r.ok, true);
+  assert.equal(r.noLimits, true);
+  assert.equal(r.plan, 'free');
+  assert.equal('accountEmail' in r, false);
+});
+
+test('fetchUsage: a paid-looking org with empty limits gets no plan', async () => {
+  const AU = loadWithFetch(EMPTY, { tier: 'default_claude_max_5x' });
+  const r = await AU.fetchUsage();
+  assert.equal(r.noLimits, true);
+  assert.equal('plan' in r, false);
+  assert.equal(r.accountEmail, 'me@example.org');
+});
+
+test('fetchUsage: /account is never fetched for a reading that has limits', async () => {
+  const calls = [];
+  const AU = loadWithFetch(LIVE, { calls });
+  await AU.fetchUsage();
+  assert.deepEqual(calls.filter((c) => /account/.test(c)), []);
+});
+
+test('sign-out drops the cached email, so the next account is looked up again', async () => {
+  const calls = [];
+  let signedOut = false;
+  const g = {};
+  g.globalThis = g;
+  new Function('globalThis', WEEKLY_SRC)(g);
+  let email = 'first@example.org';
+  const fake = async (url) => {
+    calls.push(String(url).replace(/^.*\/api/, ''));
+    if (signedOut) return { ok: false, status: 403, json: async () => ({}) };
+    if (/\/account$/.test(url)) return { ok: true, json: async () => ({ email_address: email }) };
+    if (/\/usage$/.test(url)) return { ok: true, json: async () => EMPTY };
+    return { ok: true, json: async () => [{ uuid: 'org-1', rate_limit_tier: 'default_claude_ai' }] };
+  };
+  new Function('globalThis', 'fetch', SRC)(g, fake);
+  const store = g.AnthropicData.createUsageStore({ refreshMinutes: 60 });
+  assert.equal((await store.get()).accountEmail, 'first@example.org');
+  signedOut = true;
+  assert.equal((await store.get(true)).signedOut, true);
+  signedOut = false; email = 'second@example.org';
+  assert.equal((await store.get(true)).accountEmail, 'second@example.org');
+});
+
+test('fetchUsage leaves noLimits off when the account reports a limit', async () => {
+  const AU = loadWithFetch(LIVE);
+  const r = await AU.fetchUsage();
+  assert.equal(r.ok, true);
+  assert.equal(r.noLimits, undefined);
+  assert.ok(r.session && r.weekly);
+});
+
+const MAX_ORG = { uuid: 'org-max', rate_limit_tier: 'default_claude_max_20x', capabilities: ['chat', 'claude_max'] };
+const API_ORG = { uuid: 'org-api', rate_limit_tier: 'auto_trust_tier_a', capabilities: ['api'] };
+
+for (const [name, orgs] of [['Max org first', [MAX_ORG, API_ORG]], ['API org first', [API_ORG, MAX_ORG]]]) {
+  test(`resolveOrgId prefers the chat org over an API-only org (${name})`, async () => {
+    const g = {};
+    g.globalThis = g;
+    new Function('globalThis', WEEKLY_SRC)(g);
+    new Function('globalThis', 'fetch', SRC)(g, async () => ({ ok: true, json: async () => orgs }));
+    assert.equal(await g.AnthropicData.resolveOrgId(), 'org-max');
+  });
+}
+
+test('an account switch with no sign-out: the next read uses the new org and shows no old email', async () => {
+  const g = {};
+  g.globalThis = g;
+  new Function('globalThis', WEEKLY_SRC)(g);
+  let account = 'A';
+  const fake = async (url) => {
+    const u = String(url);
+    if (/\/organizations$/.test(u)) {
+      return { ok: true, json: async () => (account === 'A'
+        ? [{ uuid: 'org-a', rate_limit_tier: 'default_claude_ai', capabilities: ['chat'] }]
+        : [MAX_ORG, API_ORG]) };
+    }
+    if (/org-a\/usage$/.test(u)) {
+      return account === 'A' ? { ok: true, json: async () => EMPTY } : { ok: false, status: 404, json: async () => ({}) };
+    }
+    if (/org-max\/usage$/.test(u)) return { ok: true, json: async () => LIVE };
+    if (/\/account$/.test(u)) return { ok: true, json: async () => ({ email_address: 'a@example.org' }) };
+    throw new Error('unexpected ' + u);
+  };
+  new Function('globalThis', 'fetch', SRC)(g, fake);
+  const store = g.AnthropicData.createUsageStore({ refreshMinutes: 60 });
+  const first = await store.get();
+  assert.equal(first.accountEmail, 'a@example.org');
+  assert.equal(first.plan, 'free');
+  account = 'B';
+  const second = await store.get(true);
+  assert.equal(second.stale, undefined);
+  assert.equal(second.accountId, 'org-max');
+  assert.equal(second.noLimits, undefined);
+  assert.equal(second.accountEmail, undefined);
+  assert.ok(second.session && second.weekly);
+});

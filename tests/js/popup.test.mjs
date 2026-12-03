@@ -39,6 +39,7 @@ const DEEPSEEK_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/v
 const POPUP_TABS = readFileSync(path.join(__dirname, '../../extension-gecko/popup/popup-tabs.js'), 'utf8');
 const USAGE_PANE = readFileSync(path.join(__dirname, '../../extension-gecko/popup/usage-pane.js'), 'utf8');
 const COPILOT_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/copilot-view.js'), 'utf8');
+const ANTHROPIC_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/anthropic-view.js'), 'utf8');
 const MISTRAL_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/mistral-view.js'), 'utf8');
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -1310,6 +1311,32 @@ test('a Mistral Vibe row signed out of chat.mistral.ai says so, on screen and in
     assert.equal(li.querySelector('.conn-na').textContent, 'signed out');
     assert.ok(!hasBar(li));
     assert.match(window.buildConnectionCopyNode(row, {}).textContent, /not signed in to chat\.mistral\.ai/);
+  } finally {
+    window.close();
+  }
+});
+
+test('a Claude Code row on an account with no plan limits carries a "free" marker, and the copy says so', async () => {
+  const row = clientRow();
+  const { window, document } = await initPopup({
+    vendors: [ANTHROPIC_VIEW],
+    storage: { anthropicDisplayMode: 'client' },
+    connections: { count: 2, generated_hms: '10:00:03', connections: [serverRow(), row], ...DEAD_FLAGS },
+  });
+  try {
+    const orig = window.browser.runtime.sendMessage;
+    window.browser.runtime.sendMessage = (msg, cb) => {
+      if (msg.action !== 'getClaudeUsage') return orig(msg, cb);
+      const reply = { success: true, data: { ok: true, session: null, weekly: null, noLimits: true, plan: 'free', accountEmail: 'me@example.org' } };
+      if (typeof cb === 'function') cb(reply);
+      return Promise.resolve(reply);
+    };
+    await window.updateConnections();
+    const li = document.querySelectorAll('#connList li')[1];
+    const na = li.querySelector('.conn-na');
+    assert.equal(na.textContent, 'free');
+    assert.match(na.title, /Account me@example\.org reports a Free plan/);
+    assert.match(window.buildConnectionCopyNode(row, {}).textContent, /free plan \(no usage limits\)/);
   } finally {
     window.close();
   }

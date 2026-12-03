@@ -920,6 +920,17 @@ async function updateConnections() {
             updateConnections();
           });
         }
+        // Signed in, but the account reports no plan limits: say so, so a row without a
+        // bar does not look broken. Same text as the Usage pane and Options.
+        if (claudeUsage && claudeUsage.ok && claudeUsage.noLimits && !claudeUsage.stale && !hasUsageData) {
+          const nl = AnthropicView.noLimitsText(claudeUsage);
+          const na = document.createElement('span');
+          na.className = 'conn-na';
+          na.title = nl.note;
+          na.textContent = nl.marker;
+          if (inlineEl) inlineEl.insertBefore(na, inlineEl.firstChild);
+          else inlineEl = na;
+        }
         // Usage fetch failing (profile not signed in to claude.ai, network):
         // a muted marker instead of silently dropping the bars. Sits first
         // in the inline slot, before any PEAK bar; matching

@@ -22,7 +22,10 @@
     fetch(url, Object.assign({ signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }, init));
 
   // ---- network + parse ----------------------------------------------------
-  let orgId = null;
+  // Nothing about the account's identity is cached across reads: not the org, its tier, nor
+  // the email. Switching accounts in the browser (no sign-out) leaves the old org answering
+  // 404, and a cached identity would keep painting the old account. Each fetchUsage() resolves
+  // the org itself; that is one small extra request per refresh, and failures are throttled.
 
   async function apiJson(path) {
     const r = await timedFetch(API + path, { credentials: 'include', headers: { accept: 'application/json' } });
@@ -30,20 +33,25 @@
     return r.json();
   }
 
+  const FREE_TIER = 'default_claude_ai';
+
   const isSignedOut = (message) => /^HTTP 40[13]$/.test(message);
 
-  // Pick the subscription org (Max/Pro/Team/Free); skip API-eval orgs whose
-  // rate_limit_tier reads like "auto_api_evaluation".
-  async function resolveOrgId() {
-    if (orgId) return orgId;
+  // Pick the claude.ai subscription org (Free/Pro/Max/Team). Prefer an org whose
+  // capabilities include "chat"; an API-only org (capabilities without chat) never beats it,
+  // whatever its place in the list. Without capabilities, fall back to the tier test: skip
+  // tiers that read like "auto_api_evaluation", else the first org.
+  async function resolveOrg() {
     const orgs = await apiJson('/organizations');
     const list = Array.isArray(orgs) ? orgs : (orgs.organizations || [orgs]);
+    const hasChat = (o) => Array.isArray(o.capabilities) && o.capabilities.includes('chat');
     const isSub = (t) => typeof t === 'string' && !/api|evaluation/i.test(t);
-    const pick = list.find(o => isSub(o.rate_limit_tier)) || list[0];
-    orgId = pick && (pick.uuid || pick.id);
-    if (!orgId) throw new Error('no organization');
-    return orgId;
+    const pick = list.find(hasChat) || list.find(o => isSub(o.rate_limit_tier)) || list[0];
+    const id = pick && (pick.uuid || pick.id);
+    if (!id) throw new Error('no organization');
+    return { id, tier: pick.rate_limit_tier || null };
   }
+  const resolveOrgId = async () => (await resolveOrg()).id;
 
   // Normalize the /usage payload → { session, weekly } with {percent, resetsAt}.
   // Prefers the new limits[] array; falls back to legacy five_hour / seven_day.
@@ -63,10 +71,26 @@
   // Fetch + parse in one call. Uses the ambient `fetch` (cookies ride along in
   // the background page); throws on any network/HTTP error.
   async function fetchUsage() {
-    const id = await resolveOrgId();
+    const { id, tier: orgTier } = await resolveOrg();
     const raw = await apiJson(`/organizations/${id}/usage`);
     const parsed = parseUsage(raw);
-    return { ok: true, accountId: id, session: parsed.session, weekly: parsed.weekly, fetchedAt: Date.now() };
+    const out = { ok: true, accountId: id, session: parsed.session, weekly: parsed.weekly, fetchedAt: Date.now() };
+    // Signed in, but the account reports no limits at all (a Free plan answers an empty
+    // "limits" list). Not a failure and not "no data yet": the views say so explicitly.
+    if (!parsed.session && !parsed.weekly) {
+      out.noLimits = true;
+      // Free rule: the org's rate_limit_tier is exactly "default_claude_ai" (seen on a live
+      // Free account; paid orgs carry another tier and claude_pro / claude_max capabilities).
+      // One rule on purpose: an unknown tier is "not free", never guessed.
+      if (orgTier === FREE_TIER) out.plan = 'free';
+      // The email is only worth a request when the views will name the account. A failed
+      // lookup leaves it out; it never fails the reading.
+      try {
+        const acct = await apiJson('/account');
+        if (acct && typeof acct.email_address === 'string' && acct.email_address) out.accountEmail = acct.email_address;
+      } catch (_) { /* leave it out */ }
+    }
+    return out;
   }
 
   // Session-window rollover test. The /usage `resets_at` jitters by a few ms
@@ -167,7 +191,6 @@
             // claude.ai answers 401/403 when the profile has no session. Those numbers
             // belong to an account this browser has left, so they are dropped, not kept as
             // stale, and the cached org goes too: the next sign-in may be a different one.
-            orgId = null;
             cache = { ok: false, error: message, signedOut: true, fetchedAt: Date.now() };
             answer = Object.assign({}, cache);
           } else if (cache && cache.ok) {

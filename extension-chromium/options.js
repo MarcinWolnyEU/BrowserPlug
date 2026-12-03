@@ -1440,7 +1440,7 @@ async function refreshAnthropicAuth() {
 
     // A stale hit means we still have older numbers cached but the latest refresh
     // failed; the bars keep rendering, they just stop moving. Say exactly that.
-    if (data && data.ok && (data.session || data.weekly) && data.stale) {
+    if (data && data.ok && (data.session || data.weekly || data.noLimits) && data.stale) {
         dot.className = 'token-state-dot warn';
         text.textContent = 'Signed in, but the last refresh failed.';
         help.textContent = `claude.ai did not answer the latest usage fetch (${reason}). The popup keeps showing the `
@@ -1460,6 +1460,15 @@ async function refreshAnthropicAuth() {
             + '"pid N · X sessions · since …"), and the settings below do nothing until you sign in. Nothing else is '
             + 'affected; tabs, navigation, page tools and MCP calls all work signed out. Sign in to claude.ai in '
             + 'THIS browser, then Re-check.';
+        signIn.hidden = false;
+        return;
+    }
+
+    if (data && data.ok && data.noLimits) {
+        const nl = AnthropicView.noLimitsText(data);
+        dot.className = 'token-state-dot warn';
+        text.textContent = nl.optionsTitle;
+        help.textContent = nl.note;
         signIn.hidden = false;
         return;
     }

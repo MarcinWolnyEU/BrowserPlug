@@ -145,6 +145,27 @@
     return wrap;
   }
 
+  // Wording for a signed-in account that reports no usage limits (`usage.noLimits`), in ONE
+  // place: the Usage card, the Claude Code row, the copy path and Options all read it.
+  // Free plan when `usage.plan === 'free'`; the account is named when `usage.accountEmail` is known.
+  function noLimitsText(usage) {
+    const free = !!(usage && usage.plan === 'free');
+    const email = usage && usage.accountEmail;
+    const who = email ? `Account ${email}` : "This browser's claude.ai account";
+    const tail = " Claude Code's usage appears only when this browser is signed in to claude.ai with the account "
+      + 'Claude Code uses. Sign in with that account (claude.ai\'s account switcher, or sign out and in), then Re-check.';
+    const note = (free ? `${who} reports a Free plan, which has no usage limits.` : `${who} reports no usage limits.`) + tail;
+    return {
+      pill: free ? 'free' : 'no plan limits',
+      marker: free ? 'free' : 'no plan',
+      summary: free ? 'free plan (no usage limits)' : 'no plan limits (this claude.ai account reports none)',
+      note,
+      optionsTitle: free
+        ? (email ? `Signed in to claude.ai as ${email} (Free plan).` : 'Signed in to claude.ai with a Free account.')
+        : 'Signed in to claude.ai, but this account has no usage limits.',
+    };
+  }
+
   // Plain-text summary for the right-click copy path (bars don't survive a
   // paste). Mirrors the panel: a "usage n/a" marker when the fetch failed,
   // and the PEAK part even without usage data (both are panel behavior too).
@@ -164,6 +185,8 @@
       bits.push(s);
     } else if (usage && usage.ok === false) {
       bits.push(`usage n/a (${usage.error || 'fetch failed'})`);
+    } else if (usage && usage.ok && usage.noLimits && !usage.stale) {
+      bits.push(noLimitsText(usage).summary);
     }
     const p = peakInfo(new Date(), opts && opts.peakLeadMinutes);
     if (p.inPeak) bits.push(`PEAK ${fmtHMS(p.msLeft)} left`);
@@ -189,6 +212,6 @@
   globalThis.AnthropicView = {
     peakInfo, isClaudeCode,
     fmtLeft, fmtHMS,
-    buildUsageBars, buildUsageChart, usageSummaryText,
+    buildUsageBars, buildUsageChart, usageSummaryText, noLimitsText,
   };
 })();

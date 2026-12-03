@@ -113,6 +113,44 @@ test('usageSummaryText mirrors the bar as text', () => {
   assert.match(s, /weekly 10%/);
 });
 
+test('usageSummaryText: a signed-in account without limits says so', () => {
+  const AU = loadModule();
+  withFakeNow('2026-07-02T19:00:00Z', () => {  // off-peak
+    assert.equal(AU.usageSummaryText({ ok: true, session: null, weekly: null, noLimits: true }, { peakLeadMinutes: 0 }),
+      'no plan limits (this claude.ai account reports none)');
+    assert.equal(AU.usageSummaryText({ ok: true, session: null, weekly: null, noLimits: true, plan: 'free' }, { peakLeadMinutes: 0 }),
+      'free plan (no usage limits)');
+  });
+});
+
+test('usageSummaryText: a stale no-limits reading names no account', () => {
+  const AU = loadModule();
+  withFakeNow('2026-07-02T19:00:00Z', () => {
+    assert.equal(AU.usageSummaryText({ ok: true, noLimits: true, plan: 'free', stale: true }, { peakLeadMinutes: 0 }), '');
+  });
+});
+
+test('noLimitsText: Free with an email, Free without, and not Free', () => {
+  const AU = loadModule();
+  const TAIL = " Claude Code's usage appears only when this browser is signed in to claude.ai with the account Claude Code uses. "
+    + "Sign in with that account (claude.ai's account switcher, or sign out and in), then Re-check.";
+  const free = AU.noLimitsText({ plan: 'free', accountEmail: 'me@example.org' });
+  assert.deepEqual(free, {
+    pill: 'free', marker: 'free', summary: 'free plan (no usage limits)',
+    note: 'Account me@example.org reports a Free plan, which has no usage limits.' + TAIL,
+    optionsTitle: 'Signed in to claude.ai as me@example.org (Free plan).',
+  });
+  const anon = AU.noLimitsText({ plan: 'free' });
+  assert.equal(anon.note, "This browser's claude.ai account reports a Free plan, which has no usage limits." + TAIL);
+  assert.equal(anon.optionsTitle, 'Signed in to claude.ai with a Free account.');
+  const other = AU.noLimitsText({ accountEmail: 'me@example.org' });
+  assert.deepEqual(other, {
+    pill: 'no plan limits', marker: 'no plan', summary: 'no plan limits (this claude.ai account reports none)',
+    note: 'Account me@example.org reports no usage limits.' + TAIL,
+    optionsTitle: 'Signed in to claude.ai, but this account has no usage limits.',
+  });
+});
+
 test('usageSummaryText: "usage n/a" on a failed fetch; PEAK survives without data', () => {
   const AU = loadModule();
   withFakeNow('2026-07-02T15:00:00Z', () => {  // Thu, mid-peak

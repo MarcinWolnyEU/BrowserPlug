@@ -119,6 +119,18 @@
       return c.querySelector('.meter, .usage-note') ? c : null;
     }
     if (usage.ok === false && usage.stalled) return peakLine(stalledCard('Anthropic', usage, 'claude.ai'), AV, opts);
+    // A stale no-limits reading is an old identity: say the refresh failed, never name the account.
+    if (usage.ok && usage.noLimits && usage.stale && !(usage.session || usage.weekly)) {
+      const c = card('Anthropic', { tone: 'unknown', text: 'last refresh failed' });
+      c.appendChild(staleNote(usage, 'claude.ai'));
+      return peakLine(c, AV, opts);
+    }
+    if (usage.ok && usage.noLimits && !(usage.session || usage.weekly)) {
+      const t = AV.noLimitsText(usage);
+      const c = card('Anthropic', { tone: 'unknown', text: t.pill });
+      c.appendChild(note(t.note));
+      return peakLine(c, AV, opts);
+    }
     if (usage.ok === false || !(usage.session || usage.weekly)) {
       const c = card('Anthropic', { tone: 'denied', text: usage.ok === false ? 'unavailable' : 'no data' });
       c.appendChild(note(usage.ok === false

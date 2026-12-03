@@ -689,6 +689,35 @@ test('Anthropic: a weekly-only reading (no 5-hour session) still draws the Week 
   }
 });
 
+// A Free plan answers 200 with no limits: say what it means, not "No usage data yet."
+test('Anthropic: a signed-in reading with noLimits names the account and its Free plan', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ anthropic: { mode: 'client', usage: { ok: true, session: null, weekly: null, noLimits: true, plan: 'free', accountEmail: 'me@example.org' }, opts: {} } });
+    const c = cardTitled(host, 'Anthropic');
+    assert.equal(pill(c).textContent, 'free');
+    assert.match(c.textContent, /Account me@example\.org reports a Free plan, which has no usage limits\./);
+    assert.match(c.textContent, /with the account Claude Code uses/);
+    assert.doesNotMatch(c.textContent, /No usage data yet/);
+  } finally {
+    window.close();
+  }
+});
+
+// A stale no-limits reading is an old identity: the card says the refresh failed and names nobody.
+test('Anthropic: a stale noLimits reading does not claim a current sign-in or an email', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ anthropic: { mode: 'client', usage: { ok: true, session: null, weekly: null, noLimits: true, plan: 'free',
+      accountEmail: 'old@example.org', stale: true, error: 'HTTP 404' }, opts: {} } });
+    const c = cardTitled(host, 'Anthropic');
+    assert.equal(pill(c).textContent, 'last refresh failed');
+    assert.doesNotMatch(c.textContent, /old@example\.org|Free plan/);
+  } finally {
+    window.close();
+  }
+});
+
 // The same weekly-only shape from OpenAI: a Week meter, not "unavailable".
 test('OpenAI: a weekly-only reading (no 5-hour window) still draws the weekly meter', () => {
   const { window, host, render } = load(DS_PEAK);
