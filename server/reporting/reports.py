@@ -37,7 +37,7 @@ from server.reporting import call_telemetry, client_identity
 from server.browsers import routing
 from server.usage_panels import usage_panels
 from server.browsers.request_queue import concurrency_info
-from server.reporting.version_check import build_version_warning
+from server.reporting.version_check import build_version_notice, build_version_warning
 from server.ws.ws_auth import AUTH_OFF, is_localhost_bind
 
 logger = logging.getLogger(__name__)
@@ -375,6 +375,13 @@ class Reports:
             # differs. version_warning is null when everything is in lockstep.
             "server_version": BROWSERPLUG_VERSION,
             "version_warning": conn_info.get("version_warning"),
+            # The same finding worded for a person (the extension's Options > Health).
+            # Built here from the very rows version_warning was built from, and kept out
+            # of get_connections_info() so server_info's verbose dump stays agent-only.
+            "version_notice": build_version_notice(
+                BROWSERPLUG_VERSION,
+                version_parties(conn_info.get("connections") or [],
+                                conn_info.get("extension_instances") or [])),
             "started": fmt(s.server_start_time()),
             "uptime_seconds": int((now - s.server_start_time()).total_seconds()),
             "ws_port": s.ws_port(),

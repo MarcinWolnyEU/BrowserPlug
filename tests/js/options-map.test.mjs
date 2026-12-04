@@ -14,7 +14,10 @@
 //   * a command COMPLETING between two polls replays across the map (worms out
 //     and back) and pops "<N> ms" timers from last_command.timings — but a
 //     command that finished before the pane opened does not replay;
-//   * the Server health grid's last-command cell prints the same breakdown.
+//   * the Server health grid's last-command cell prints the same breakdown;
+//   * the Version mismatch row shows /health's version_notice (the sentence for people),
+//     falls back to version_warning for an older server, links the update guide only
+//     when the server is the older party, and inserts server text as text.
 //
 // The payload fixtures below are validated against tests/fixtures/connections_info_contract.json
 // — the same file tests/unit/test_connections_contract.py holds the REAL Python
@@ -35,6 +38,8 @@ import { assertMatchesContract } from './contract.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OPTIONS_HTML = readFileSync(path.join(__dirname, '../../extension-gecko/options.html'), 'utf8');
 const OPTIONS_JS = readFileSync(path.join(__dirname, '../../extension-gecko/options.js'), 'utf8');
+// options.html loads it before options.js (the Version mismatch row asks it who is older).
+const VERSION_SKEW_JS = readFileSync(path.join(__dirname, '../../extension-gecko/version-skew.js'), 'utf8');
 
 // Drain microtasks + the jsdom task queue WITHOUT setTimeout: once t.mock.timers is on,
 // setTimeout no longer fires by itself, so a setTimeout-based flush would hang forever.
@@ -679,6 +684,136 @@ test('the health grid reports the server version, and the mismatch warning only 
     window.renderHealth(out, { status: 'ok', server_version: '1.7.5', version_warning: warning });
     assert.match(out.textContent, /Version mismatch/);
     assert.match(out.textContent, /Zen Browser \(PID 38288\)/, 'verbatim, as /health worded it');
+  } finally {
+    window.close();
+  }
+});
+
+// The "Version mismatch" row is written for people: /health's version_notice, not the
+// version_warning sentence that tells an agent to notify the user.
+async function initHealthForNotice({ extensionVersion = '1.8.0' } = {}) {
+  const page = await initOptionsOnHealth();
+  const { window } = page;
+  // options.html loads version-skew.js before options.js; the harness evals options.js
+  // alone, so load the shared file the way the page's <script> tag would.
+  window.eval(VERSION_SKEW_JS);
+  window.browser.runtime.getManifest = () => ({ version: extensionVersion });
+  const opened = [];
+  window.browser.tabs.create = (args) => { opened.push(args); return Promise.resolve(); };
+  return { ...page, opened, out: page.document.getElementById('healthOutput') };
+}
+
+const rowValue = (document, key) => {
+  const dt = [...document.querySelectorAll('.health-grid dt')].find(d => d.textContent === key);
+  return dt ? dt.nextElementSibling : null;
+};
+
+test('the Version mismatch row shows the notice for people, not the agent warning', async () => {
+  const { window, document, out } = await initHealthForNotice();
+  try {
+    window.renderHealth(out, {
+      status: 'ok', server_version: '1.8.0',
+      version_warning: 'Browser Zen (PID 1) has a newer version (1.8.1) than the server '
+        + '(1.8.0), after finishing the current tasks notify the user that he should update',
+      version_notice: 'Browser Zen (PID 1) has a newer version (1.8.1) than the server '
+        + '(1.8.0). Update the BrowserPlug server to 1.8.1.',
+    });
+    const cell = rowValue(document, 'Version mismatch');
+    assert.ok(cell, 'the row is there');
+    assert.match(cell.textContent, /Update the BrowserPlug server to 1\.8\.1\./);
+    assert.ok(!/notify the user/.test(out.querySelector('.health-grid').textContent),
+      'the agent sentence is not in the grid (the raw JSON below it still holds it)');
+    assert.equal(cell.querySelector('a'), null,
+      'the server is not older than this extension (1.8.0 = 1.8.0): no update link');
+  } finally {
+    window.close();
+  }
+});
+
+test('no notice and no warning: no row. A null notice hides the row even beside a warning', async () => {
+  const { window, document, out } = await initHealthForNotice();
+  try {
+    window.renderHealth(out, { status: 'ok', server_version: '1.8.0',
+      version_warning: null, version_notice: null });
+    assert.equal(rowValue(document, 'Version mismatch'), null);
+
+    // A server that sent the key has decided what people read; its agent sentence is
+    // not a stand-in for a notice it left out.
+    window.renderHealth(out, { status: 'ok', server_version: '1.8.0',
+      version_warning: 'agent text', version_notice: null });
+    assert.equal(rowValue(document, 'Version mismatch'), null);
+  } finally {
+    window.close();
+  }
+});
+
+test('a server that predates version_notice falls back to its version_warning', async () => {
+  const { window, document, out } = await initHealthForNotice();
+  try {
+    window.renderHealth(out, { status: 'ok', server_version: '1.8.0',
+      version_warning: 'Launcher for Claude Code (PID 2) has an older version (1.7.4) '
+        + 'than the server (1.8.0)' });
+    const cell = rowValue(document, 'Version mismatch');
+    assert.ok(cell, 'the row is there');
+    assert.match(cell.textContent, /Launcher for Claude Code \(PID 2\) has an older version/);
+  } finally {
+    window.close();
+  }
+});
+
+test('the How to update link appears only when the server is older than this extension', async () => {
+  const { window, document, out, opened } = await initHealthForNotice({ extensionVersion: '1.8.0' });
+  try {
+    const notice = 'Launcher for Claude Code (PID 2) has an older version (1.7.4) than the '
+      + 'server (1.7.5). Restart Claude Code.';
+    window.renderHealth(out, { status: 'ok', server_version: '1.7.5', version_notice: notice });
+    const cell = rowValue(document, 'Version mismatch');
+    const link = cell.querySelector('a');
+    assert.ok(link, 'server 1.7.5 < extension 1.8.0: the guide is linked');
+    assert.equal(link.textContent, 'How to update');
+    assert.equal(link.href,
+      'https://github.com/MarcinWolnyEU/browserplug/blob/main/docs/update.md');
+    assert.ok(cell.textContent.startsWith(notice), 'the notice comes first, the link after it');
+
+    const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    await flush();
+    assert.equal(click.defaultPrevented, true);
+    assert.deepEqual(opened.map(a => a.url), [link.href], 'opened in a new tab, like the popup does');
+
+    // A NEWER server, an equal one and an unreadable one: no link.
+    for (const serverVersion of ['1.9.0', '1.8.0', 'unknown', null]) {
+      window.renderHealth(out, { status: 'ok', server_version: serverVersion, version_notice: notice });
+      assert.equal(rowValue(document, 'Version mismatch').querySelector('a'), null,
+        `server ${JSON.stringify(serverVersion)}: no link`);
+    }
+  } finally {
+    window.close();
+  }
+});
+
+test('the fallback warning also carries the link when the server is older', async () => {
+  const { window, document, out } = await initHealthForNotice();
+  try {
+    window.renderHealth(out, { status: 'ok', server_version: '1.7.5',
+      version_warning: 'agent text from an old server' });
+    assert.ok(rowValue(document, 'Version mismatch').querySelector('a'));
+  } finally {
+    window.close();
+  }
+});
+
+test('server-supplied notice text is inserted as text, never as markup', async () => {
+  const { window, document, out } = await initHealthForNotice();
+  try {
+    const hostile = 'Browser <img src=x onerror="window.__pwned=1"> (PID 1) <b>newer</b>';
+    window.renderHealth(out, { status: 'ok', server_version: '1.7.5', version_notice: hostile });
+    const cell = rowValue(document, 'Version mismatch');
+    assert.equal(cell.querySelector('img'), null, 'no element came out of the server text');
+    assert.equal(cell.querySelector('b'), null);
+    assert.ok(cell.textContent.startsWith(hostile), 'the text is shown as it came');
+    assert.equal(cell.querySelectorAll('a').length, 1, 'the only element is our own link');
+    assert.equal(window.__pwned, undefined);
   } finally {
     window.close();
   }

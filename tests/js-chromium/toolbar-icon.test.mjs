@@ -149,7 +149,8 @@ function loadUpdateActionIndicator() {
     + '("function updateActionIndicator()" .. "function setConnectionPhase(")');
   // eslint-disable-next-line no-new-func
   return new Function('globalThis', 'browser', 'CONFIG', 'connectionPhase', 'serverHealthy',
-    'retryAttempts', 'nextRetryAt', `${BG_SRC.slice(start, end)}\nreturn updateActionIndicator();`);
+    'retryAttempts', 'nextRetryAt', 'serverVersion',
+    `${BG_SRC.slice(start, end)}\nreturn updateActionIndicator();`);
 }
 
 const realUpdateActionIndicator = loadUpdateActionIndicator();
@@ -194,7 +195,9 @@ test('every state background.js paints is a state toolbar-icon.js ships art for'
 
 test('the toolbar button carries no badge TEXT in any phase', () => {
   // The icon says what the glyphs used to say ("…", "●", the retry count, "‖", "!",
-  // "×"), so they were removed rather than shown twice on one button. The write is
+  // "×"), so they were removed rather than shown twice on one button. (The one
+  // exception, the orange "!" for an older server, is the block at the end of this
+  // file; no server version is passed here, so it cannot fire.) The write is
   // asserted on EVERY phase, not merely found absent: an in-place extension update
   // leaves the previous build's glyph sitting there until the browser restarts, and
   // writing '' on each pass is what clears it.
@@ -216,7 +219,7 @@ test('the toolbar button carries no badge TEXT in any phase', () => {
     `updateActionIndicator wrote badge text ${JSON.stringify(seen)}`);
 });
 
-test('the badge COLOUR and the icon agree: green iff the connected icon', () => {
+test('the badge COLOUR and the icon agree: green iff the connected icon (no skew)', () => {
   // Nothing paints the badge colour any more (the badge has no text), but the popup
   // reads it back as its whole connected/disconnected verdict, so it and the icon are
   // still two renderings of one decision.
@@ -236,5 +239,75 @@ test('the badge COLOUR and the icon agree: green iff the connected icon', () => 
     assert.equal(wrote.color === '#2e7d32', painted[0] === 'connected',
       `phase "${phase}" (serverHealthy=${serverHealthy}) paints badge ${wrote.color} with `
       + `icon "${painted[0]}"`);
+  }
+});
+
+// ---------------------------------------------------- the server older than the extension
+
+// version-skew.js, loaded as the real background does (it self-registers on `globalThis`).
+const SKEW_SRC = fs.readFileSync(
+  new URL('../../extension-chromium/version-skew.js', import.meta.url), 'utf-8');
+function skewGlobal() {
+  const g = {};
+  // eslint-disable-next-line no-new-func
+  new Function('globalThis', SKEW_SRC)(g);
+  return g;
+}
+
+// What one pass of the REAL updateActionIndicator wrote to the button.
+function paintFor({ phase = 'connected', serverHealthy = true, serverVersion = null,
+  extensionVersion = '1.8.0', skew = true, runtime = true } = {}) {
+  const wrote = { icon: null };
+  const recording = {
+    setBadgeText: ({ text }) => { wrote.text = text; },
+    setBadgeBackgroundColor: ({ color }) => { wrote.color = color; },
+    setTitle: ({ title }) => { wrote.title = title; },
+  };
+  const fakeGlobal = skew ? skewGlobal() : {};
+  fakeGlobal.browserplugToolbarIcon = { apply: (state) => { wrote.icon = state; } };
+  const fakeBrowser = { action: recording };
+  if (runtime) fakeBrowser.runtime = { getManifest: () => ({ version: extensionVersion }) };
+  realUpdateActionIndicator(fakeGlobal, fakeBrowser,
+    { hostname: 'localhost', port: 8772, maxRetries: -1 },
+    phase, serverHealthy, 0, null, serverVersion);
+  return wrote;
+}
+
+test('a healthy connection to an OLDER server shows an orange "!" and says why', () => {
+  const wrote = paintFor({ serverVersion: '1.7.5', extensionVersion: '1.8.0' });
+  assert.equal(wrote.text, '!');
+  assert.equal(wrote.color, '#fd7e14');
+  assert.equal(wrote.icon, 'connected', 'the connection works, so the plug stays seated and green');
+  assert.equal(wrote.title,
+    'BrowserPlug: Connected, but the server (v1.7.5) is older than this extension (v1.8.0). '
+    + 'Click for how to update.');
+});
+
+test('the badge stays empty when the server is not older, or its version is not known', () => {
+  for (const serverVersion of ['1.8.0', 'v1.8.0', '1.8.1', '2.0.0', null, undefined, '', 'garbage']) {
+    const wrote = paintFor({ serverVersion });
+    assert.equal(wrote.text, '', `server ${JSON.stringify(serverVersion)}`);
+    assert.equal(wrote.color, '#2e7d32', 'the ordinary green');
+    assert.match(wrote.title, /^BrowserPlug: Browser is connected to server/);
+  }
+});
+
+test('the badge shows only in the healthy phase, whatever the server version is', () => {
+  for (const [phase, serverHealthy] of [['connected', false], ['connected', null],
+    ['connecting', true], ['waiting', true], ['stopped', true], ['gaveup', true],
+    ['disconnected', true]]) {
+    const wrote = paintFor({ phase, serverHealthy, serverVersion: '1.0.0' });
+    assert.equal(wrote.text, '', `phase "${phase}" (serverHealthy=${serverHealthy})`);
+    assert.doesNotMatch(wrote.title, /older than this extension/);
+  }
+});
+
+test('without version-skew.js or a manifest to read, the button works and stays quiet', () => {
+  // A browser whose APIs are missing (Firefox for Android has had holes before) must not
+  // turn a version check into an exception that blanks the whole indicator.
+  for (const opts of [{ skew: false }, { runtime: false }]) {
+    const wrote = paintFor({ serverVersion: '1.0.0', ...opts });
+    assert.equal(wrote.text, '', JSON.stringify(opts));
+    assert.equal(wrote.icon, 'connected', JSON.stringify(opts));
   }
 });

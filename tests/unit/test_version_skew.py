@@ -23,8 +23,8 @@ from server.browsers.browser_registry import (ACTIVE_TAB_LIST_MAX, ACTIVE_TAB_TI
 from server.reporting import client_identity
 from server.server import BrowserPlugServer
 from browserplug_shared.version import __version__ as BROWSERPLUG_VERSION
-from server.reporting.version_check import (build_version_warning, compare_versions,
-                                            parse_version)
+from server.reporting.version_check import (build_version_notice, build_version_warning,
+                                            compare_versions, parse_version)
 
 SV = "1.7.5"   # "the server" in these tests; independent of the real __version__
 
@@ -163,6 +163,136 @@ class TestWarningText:
         assert build_version_warning("", [browser("Firefox", 111, "1.7.6")]) is None
 
 
+class TestNoticeText:
+    """build_version_notice: the same finding as the warning, worded for a person."""
+
+    def test_everything_matching_is_silence(self):
+        assert build_version_notice(SV, [browser("Firefox", 111, SV),
+                                         launcher("Claude Code", 888, SV)]) is None
+
+    def test_no_parties_at_all(self):
+        assert build_version_notice(SV, []) is None
+
+    def test_our_own_unreadable_version_never_produces_a_notice(self):
+        assert build_version_notice("", [browser("Firefox", 111, "1.7.6")]) is None
+
+    def test_an_unreadable_browser_version_is_skipped(self):
+        assert build_version_notice(SV, [browser("Firefox", 111, "unknown")]) is None
+
+    def test_a_browser_newer_than_the_server_says_to_update_the_server(self):
+        out = build_version_notice(SV, [browser("Zen Browser", 38288, "1.7.6")])
+        assert out == ("Browser Zen Browser (PID 38288) has a newer version (1.7.6) than "
+                       "the server (1.7.5). Update the BrowserPlug server to 1.7.6.")
+
+    def test_a_remote_browser_newer_than_the_server_is_named_by_its_address(self):
+        out = build_version_notice(SV, [browser("remote-192.168.0.7", None, "1.7.6")])
+        assert out == ("Browser remote-192.168.0.7 (PID unknown) has a newer version "
+                       "(1.7.6) than the server (1.7.5). "
+                       "Update the BrowserPlug server to 1.7.6.")
+
+    def test_an_older_launcher_says_to_restart_its_client_and_never_to_update_the_server(self):
+        out = build_version_notice(SV, [launcher("Claude Code", 12345, "1.7.4")])
+        assert out == ("Launcher for Claude Code (PID 12345) has an older version (1.7.4) "
+                       "than the server (1.7.5). Restart Claude Code.")
+        assert "Update the BrowserPlug server" not in out
+
+    def test_several_launcher_clients_are_named_once_each(self):
+        out = build_version_notice(SV, [launcher("Kilo CLI", 3, "1.7.4"),
+                                        launcher("Claude Code", 1, "1.7.4"),
+                                        launcher("Claude Code", 2, "1.7.3")])
+        assert out.endswith(" Restart Claude Code and Kilo CLI.")
+        assert out.count("Restart") == 1
+
+    def test_an_unversioned_launcher_is_told_to_restart_too(self):
+        out = build_version_notice(SV, [launcher("Kilo CLI", 999, None, unversioned=True)])
+        assert out == ("Launcher for Kilo CLI (PID 999) has an older version "
+                       "(unknown — predates version reporting) than the server (1.7.5). "
+                       "Restart Kilo CLI.")
+
+    def test_an_unnamed_launcher_falls_back_to_the_mcp_client(self):
+        out = build_version_notice(SV, [launcher("", 7, "1.7.4")])
+        assert out.endswith(" Restart the MCP client.")
+
+    def test_an_unnamed_launcher_next_to_a_named_one_is_not_dropped(self):
+        out = build_version_notice(SV, [launcher("Claude Code", 1, "1.7.4"),
+                                        launcher("", 7, "1.7.4")])
+        assert out.endswith(" Restart Claude Code and any other MCP client.")
+
+    def test_an_older_extension_says_to_update_the_extension_in_that_browser(self):
+        out = build_version_notice(SV, [browser("Firefox", 111, "1.7.4")])
+        assert out == ("Browser Firefox (PID 111) has an older version (1.7.4) than the "
+                       "server (1.7.5). Update the extension in Firefox.")
+        assert "Update the BrowserPlug server" not in out
+
+    def test_several_browsers_with_an_older_extension_are_named_once_each(self):
+        out = build_version_notice(SV, [browser("Zen Browser", 2, "1.7.4"),
+                                        browser("Firefox", 1, "1.7.3")])
+        assert out.endswith(" Update the extension in Firefox and Zen Browser.")
+
+    def test_a_merged_fleet_lists_clauses_then_the_actions_in_a_fixed_order(self):
+        out = build_version_notice(SV, [
+            browser("Firefox", 111, "1.7.4"),
+            launcher("Claude Code", 12345, "1.7.4"),
+            browser("Zen Browser", 38288, "1.7.6"),
+            browser("Orion", 5, "1.8.0"),
+        ])
+        assert out == (
+            "Browser Orion (PID 5) has a newer version (1.8.0) than the server (1.7.5). "
+            "Browser Zen Browser (PID 38288) has a newer version (1.7.6) than the server "
+            "(1.7.5). "
+            "Browser Firefox (PID 111) has an older version (1.7.4) than the server "
+            "(1.7.5). "
+            "Launcher for Claude Code (PID 12345) has an older version (1.7.4) than the "
+            "server (1.7.5). "
+            "Update the BrowserPlug server to 1.8.0. Restart Claude Code. "
+            "Update the extension in Firefox.")
+
+    def test_launchers_of_one_name_on_one_version_share_a_sentence(self):
+        out = build_version_notice(SV, [launcher("Claude Code", pid, "1.7.4")
+                                        for pid in (40244, 1464, 6904)])
+        assert out == ("Launchers for Claude Code (PIDs 1464, 6904, 40244) have an older "
+                       "version (1.7.4) than the server (1.7.5). Restart Claude Code.")
+
+    def test_one_name_spread_over_versions_keeps_every_pid_with_its_version(self):
+        out = build_version_notice(SV, [launcher("Claude Code", 1464, "1.7.4"),
+                                        launcher("Claude Code", 24616, "1.7.2")])
+        assert out == ("Launchers for Claude Code have older versions than the server "
+                       "(1.7.5): 1.7.4 (PID 1464), 1.7.2 (PID 24616). Restart Claude Code.")
+
+    def test_the_text_addresses_a_person_not_an_agent(self):
+        out = build_version_notice(SV, [browser("Zen Browser", 1, "1.7.6"),
+                                        launcher("Claude Code", 2, "1.7.4")])
+        for agent_phrase in ("notify the user", "he should", "unpredictable", "finishing the "
+                             "current tasks"):
+            assert agent_phrase not in out
+
+    def test_it_names_the_same_parties_as_the_warning(self):
+        fleet = [browser("Zen Browser", 1, "1.7.6"), browser("Firefox", 2, "1.7.4"),
+                 launcher("Claude Code", 3, "1.7.4"),
+                 launcher("Kilo CLI", 4, None, unversioned=True)]
+        warning = build_version_warning(SV, fleet)
+        notice = build_version_notice(SV, fleet)
+        # The warning joins clauses with ", " and ends in the agent tail; the notice ends
+        # each clause with a period. Dropping the punctuation leaves the same clause text.
+        clauses = [c for c in notice.split(". ") if c.startswith(("Browser", "Launcher"))]
+        assert len(clauses) == 4
+        for clause in clauses:
+            assert clause.rstrip(".") in warning
+
+    def test_the_warning_for_agents_is_unchanged_by_the_notice(self):
+        fleet = [browser("Firefox", 111, "1.7.4"), launcher("Claude Code", 12345, "1.7.4"),
+                 browser("Zen Browser", 38288, "1.7.6")]
+        assert build_version_warning(SV, fleet) == (
+            "Browser Zen Browser (PID 38288) has a newer version (1.7.6) than the server "
+            "(1.7.5), "
+            "Browser Firefox (PID 111) has an older version (1.7.4) than the server "
+            "(1.7.5), "
+            "Launcher for Claude Code (PID 12345) has an older version (1.7.4) than the "
+            "server (1.7.5), "
+            "after finishing the current tasks notify the user that he should update the "
+            "server to 1.7.6, version mismatch can cause unpredictable issues")
+
+
 def connect(server, instance_id, *, pid=None, version="1.7.5"):
     """Register a connected browser as a connect + extension_hello would."""
     sock = AsyncMock()
@@ -192,6 +322,35 @@ class TestServerWiring:
     @pytest.fixture
     def server(self):
         return BrowserPlugServer(host="localhost", port=8772, start_mcp=False)
+
+    def test_health_carries_the_notice_for_people_next_to_the_warning_for_agents(self, server):
+        connect(server, "ff-1", pid=111, version="99.0.0")
+        add_client(server, "s1", pid=777, launcher_pid=888)
+        server.record_launcher_version(888, "0.0.1")
+        health = server.get_health_info()
+        assert "update the server to 99.0.0" in health["version_warning"]
+        notice = health["version_notice"]
+        assert notice == (
+            f"Browser Firefox (PID 111) has a newer version (99.0.0) than the server "
+            f"({BROWSERPLUG_VERSION}). Launcher for Claude Code (PID 888) has an older "
+            f"version (0.0.1) than the server ({BROWSERPLUG_VERSION}). Update the "
+            f"BrowserPlug server to 99.0.0. Restart Claude Code.")
+        assert "notify the user" not in notice
+
+    def test_the_notice_is_null_in_lockstep_and_stays_out_of_the_agent_payload(self, server):
+        connect(server, "ff-1", pid=111, version=BROWSERPLUG_VERSION)
+        add_client(server, "s1", pid=777, launcher_pid=888)
+        server.record_launcher_version(888, BROWSERPLUG_VERSION)
+        assert server.get_health_info()["version_notice"] is None
+        # server_info dumps get_connections_info(); the notice is not for agents.
+        assert "version_notice" not in server.get_connections_info()
+
+    def test_a_remote_browser_gets_a_notice_that_does_not_say_this_computer(self, server):
+        b = connect(server, "ff-remote", pid=None, version="99.0.0")
+        b.is_remote, b.remote_addr = True, "192.168.0.7"
+        notice = server.get_health_info()["version_notice"]
+        assert notice.startswith("Browser remote-192.168.0.7 (PID unknown) has a newer version")
+        assert "this computer" not in notice
 
     def test_a_matched_fleet_warns_about_nothing(self, server):
         connect(server, "ff-1", pid=111, version=BROWSERPLUG_VERSION)

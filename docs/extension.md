@@ -12,6 +12,12 @@ colour says whether the server answers:
 | pulled back, amber | connecting, reconnecting, or connected with the first health check running |
 | pulled out, red | disconnected, stopped, or given up after too many attempts |
 
+A seated plug with an orange `!` on it means the connection works, but the server is older
+than the extension. That happens when the browser's store has updated the extension and
+nobody has updated the server. The tooltip says so, and the popup shows a notice with a link
+to [Updating the BrowserPlug server](update.md). The button shows no `!` while the plug is
+amber or red, or when the server's version cannot be read.
+
 Hover for the detail, such as the server address or the retry countdown. The icon follows the
 browser's light or dark theme (a custom Chrome theme is not detected). Right-click the button
 and choose Options to open the options page. The popup and the options page are in English;

@@ -202,6 +202,7 @@ fails, run `server/preflight.py` with the venv's Python; each failed check names
 ## Guides
 
 - [Installing](docs/install.md): uv, both browsers, every client, troubleshooting
+- [Updating the server](docs/update.md): what the orange `!` on the toolbar button means, and how to clear it
 - [The server](docs/server.md): control, ports, variables, logs
 - [MCP clients](docs/mcp-clients.md): where each client keeps its config
 - [Browsers](docs/browsers.md): versions, engine differences, remote browsers

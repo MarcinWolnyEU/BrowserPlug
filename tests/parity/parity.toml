@@ -30,6 +30,7 @@ files = [
   "options.js",
   "wan-diagnosis.js",
   "toolbar-icon.js",
+  "version-skew.js",
   "connection-journal.js",
   "body-censor.js",
   "censor-panel.js",
@@ -157,6 +158,7 @@ floor = 13
 "options-default-browser.test.mjs"  = { scope = "shared" }
 "usage-sampler.test.mjs"            = { scope = "twin", note = "the background clock behind the \"Query every N min\" checkbox: the SHARED vendor/usage-sampler.js (arm/disarm, the alarms.get guard against a cold start restarting the schedule, alarm dispatch) AND the arming glue, sliced out of its own tree's background.js on the provider-usage-settings anchors. Twin rather than shared because the glue is in background.js, a platform twin, and the cold-start hazard the guard exists for is an MV3 one." }
 "toolbar-icon.test.mjs"             = { scope = "twin", note = "the shared toolbar-icon.js (state x theme -> icon paths) AND the arming glue: it slices updateActionIndicator out of its own tree's background.js and asserts each connection phase reaches apply() with the right state. Twin rather than shared because the two engines resolve the theme differently — gecko has theme.getCurrent()/matchMedia, the MV3 worker has neither." }
+"version-skew.test.mjs"              = { scope = "shared", note = "the SHARED version-skew.js: parse/compare mirroring server/reporting/version_check.py, serverIsOlder never guessing on an unknown version, the update guide URL. Drives the shared file directly, so one run covers both trees." }
 "popup.test.mjs"                    = { scope = "shared", note = "popup/* are byte-identical; the test also slices background.js (updateActionIndicator..setConnectionPhase), a diverging file — those anchors are cross-checked in BOTH trees by invariant E." }
 "popup-tabs.test.mjs"               = { scope = "shared", note = "the popup's tab strip (popup/popup-tabs.js): restore from storage.local, click and arrow-key switching, the onShow report. Drives the SHARED file against the real popup.html under jsdom." }
 "usage-pane.test.mjs"               = { scope = "shared", note = "the popup's Usage tab (popup/usage-pane.js): one card per provider in every state, drawn from the SHARED view modules under jsdom with a fixed clock." }

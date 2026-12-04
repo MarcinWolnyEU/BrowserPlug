@@ -2610,6 +2610,43 @@ async function pollHealthUntilBack(attempts, delayMs, oldPid) {
             + `(browserplug-server.startup.log names a spawn that died).`));
 }
 
+// The "Version mismatch" value. /health words the finding twice: version_notice for a
+// person, version_warning for an agent. A server that predates version_notice sends no such
+// key, and then its agent sentence is better than nothing; a server that sends the key
+// (null included) has decided, so the warning is not shown in its place. Both strings come
+// from the server and go in as text only. When the server is the older party the cell also
+// links the update guide, opened the way the popup opens it.
+function versionMismatchCell(data) {
+    const text = ('version_notice' in data) ? data.version_notice : data.version_warning;
+    if (!text) return null;
+    const cell = document.createElement('span');
+    cell.textContent = String(text);
+
+    const skew = globalThis.browserplugVersionSkew;
+    let own = null;
+    try {
+        own = browser.runtime.getManifest().version;
+    } catch (e) {
+        own = null;
+    }
+    if (skew && skew.serverIsOlder(own, data.server_version)) {
+        const link = document.createElement('a');
+        link.href = skew.UPDATE_DOC_URL;
+        link.textContent = 'How to update';
+        link.addEventListener('click', async (e) => {
+            e.preventDefault();
+            try {
+                await browser.tabs.create({ url: link.href });
+            } catch (err) {
+                console.error('Could not open the update guide:', err);
+            }
+        });
+        cell.appendChild(document.createTextNode(' '));
+        cell.appendChild(link);
+    }
+    return cell;
+}
+
 function renderHealth(out, data) {
     out.setAttribute('aria-busy', 'false');
     out.textContent = '';
@@ -2648,7 +2685,8 @@ function renderHealth(out, data) {
     ];
     // Only when something is actually out of step; a permanent "—" row would read
     // as a field rather than as the alarm it is.
-    if (data.version_warning) rows.splice(2, 0, ['Version mismatch', data.version_warning]);
+    const mismatch = versionMismatchCell(data);
+    if (mismatch) rows.splice(2, 0, ['Version mismatch', mismatch]);
 
     const dl = document.createElement('dl');
     dl.className = 'health-grid';

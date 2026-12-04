@@ -128,6 +128,12 @@ let healthOkThisConnection = false; // has any probe succeeded since this socket
 // the correct port regardless of any HTTP-side drift, so this is authoritative and
 // lets the Health pane self-correct a stale/guessed port. null until first learned.
 let lastServerMcpPort = null;
+// The server's own version, for the badge that says it is older than this extension.
+// The health reply carries it; a server from before that field is asked once per
+// connection through server.get_connections. null means unknown, and unknown never
+// badges.
+let serverVersion = null;
+let serverVersionAsked = false;
 const HEALTH_PROBE_INTERVAL_MS = 15000;
 const HEALTH_PROBE_FAILURES_BEFORE_RECONNECT = 2;
 
@@ -142,12 +148,13 @@ const HEALTH_PROBE_FAILURES_BEFORE_RECONNECT = 2;
 // the icon cannot: which URL, which attempt, why a live socket is not counted
 // healthy.
 //
-// The badge carries no TEXT. Its glyphs ("...", a dot, the retry count) said what
-// the icon says now, and a button that says it twice is just noisier. The badge
-// COLOUR is still written, and still means what it always meant: with the text
-// empty nothing renders it, and the popup reads it back as the one piece of
-// connection state it can have synchronously on first paint, with no message
-// round-trip that could momentarily paint a false "Disconnected" -- see
+// The badge carries TEXT in one case only: a healthy connection to a server older than
+// this extension shows an orange "!" (version-skew.js decides). Every other phase writes
+// it empty: the old glyphs ("...", a dot, the retry count) said what the icon says now,
+// and a button that says it twice is just noisier. The badge COLOUR is written in every
+// phase: with the text empty nothing renders it, and the popup reads colour and text
+// back as the one piece of connection state it can have synchronously on first paint,
+// with no message round-trip that could momentarily paint a false "Disconnected" -- see
 // renderConnection() in popup/popup.js.
 //
 // So toolbar-icon.js is no longer optional in practice: without it the button
@@ -157,7 +164,7 @@ function updateActionIndicator() {
   if (!ba || !ba.setBadgeText) return; // API unavailable (e.g. during teardown)
 
   const wsUrl = `ws://${CONFIG.hostname}:${CONFIG.port}`;
-  let color, title, icon;
+  let color, title, icon, badgeText = '';
   switch (connectionPhase) {
     case 'connected':
       if (serverHealthy === false) {
@@ -174,6 +181,14 @@ function updateActionIndicator() {
         // answers "what is this button for?" instead of naming the socket.
         color = '#2e7d32'; icon = 'connected';
         title = 'BrowserPlug: Browser is connected to server which then can be used by AI Agents through MCP';
+        if (serverIsOutdated()) {
+          // The one phase that shows badge text. The icon stays the healthy plug: the
+          // connection works, it is the server's build that is behind. Orange, not the
+          // amber of "unhealthy", so the popup can tell the two apart by colour alone.
+          badgeText = '!'; color = '#fd7e14';
+          title = `BrowserPlug: Connected, but the server (v${serverVersion}) is older than this extension `
+            + `(v${browser.runtime.getManifest().version}). Click for how to update.`;
+        }
       }
       break;
     case 'connecting':
@@ -201,15 +216,25 @@ function updateActionIndicator() {
   }
 
   try {
-    // Written empty on every pass, not once at startup: an in-place update leaves
-    // the old build's glyph sitting on the button until the browser restarts.
-    ba.setBadgeText({ text: '' });
+    // Written on every pass, empty in every phase but the outdated-server one, not once
+    // at startup: an in-place update leaves the old build's glyph sitting on the button
+    // until the browser restarts.
+    ba.setBadgeText({ text: badgeText });
     ba.setBadgeBackgroundColor({ color });
     ba.setTitle({ title });
     if (globalThis.browserplugToolbarIcon) globalThis.browserplugToolbarIcon.apply(icon);
   } catch (e) {
     console.error('updateActionIndicator failed:', e);
   }
+}
+
+// True when the server's version is known and lower than this extension's. Sits between
+// updateActionIndicator() and setConnectionPhase() because the tests slice that span.
+function serverIsOutdated() {
+  const skew = globalThis.browserplugVersionSkew;
+  const rt = browser.runtime;
+  if (!skew || !rt || typeof rt.getManifest !== 'function') return false;
+  return skew.serverIsOlder(rt.getManifest().version, serverVersion);
 }
 
 // Single choke point for phase changes so the toolbar indicator always tracks
@@ -249,6 +274,8 @@ function connectToMCPServer() {
     nextRetryAt = null;
     // Re-verify health from scratch on every (re)connect attempt.
     serverHealthy = null;
+    serverVersion = null;
+    serverVersionAsked = false;
     healthProbeFailures = 0;
     healthOkThisConnection = false;
     lastServerMcpPort = null;
@@ -340,6 +367,7 @@ function connectToMCPServer() {
       isConnected = false;
       stopHealthProbe();
       serverHealthy = null;
+      serverVersion = null;
       // 4401: the server wants a token we didn't present. Its close reason tells a
       // same-machine browser where to fetch the one it minted; handleUnauthorized owns
       // the reconnect from here (it may reconnect at once, or back off like anything else).
@@ -1124,6 +1152,12 @@ async function probeServerHealth() {
     // a drifted/guessed port against it.
     if (data && typeof data.mcp_port === 'number') lastServerMcpPort = data.mcp_port;
     markTokenProven(data && data.mcp_port);
+    if (data && typeof data.server_version === 'string') {
+      serverVersion = data.server_version;
+    } else if (!serverVersionAsked) {
+      serverVersionAsked = true;
+      lookUpServerVersion(ws);
+    }
     // Refresh the browser's window/tab counts on the same tick; the event
     // listeners cover the common changes, this covers everything else (and any
     // push lost while the socket was down) without a timer of its own.
@@ -1145,6 +1179,29 @@ async function probeServerHealth() {
       console.warn('Health probe failed repeatedly; dropping the socket to force a reconnect');
       try { ws.close(); } catch (_) { /* onclose handles the rest */ }
     }
+  }
+}
+
+// A server from before the health reply carried `server_version` still reports its
+// build in the connections list, which names it on the row with kind 'server'. Asked
+// once per connection, never retried: if that fails too the version stays unknown and
+// the button stays quiet.
+async function lookUpServerVersion(ws) {
+  try {
+    // The same kilo_details the popup sends, read from the same setting: leaving it
+    // out would make the server do the per-process Kilo scan this setting turns off.
+    const { kiloLoadDetails } = await browser.storage.sync.get({ kiloLoadDetails: true });
+    const data = await requestFromServer('server.get_connections',
+      { kilo_details: !!kiloLoadDetails, server_host: CONFIG.hostname });
+    if (websocket !== ws) return; // the socket was replaced; its successor asks for itself
+    const rows = data && Array.isArray(data.connections) ? data.connections : [];
+    const row = rows.find((c) => c && c.kind === 'server');
+    if (row && typeof row.version === 'string') {
+      serverVersion = row.version;
+      updateActionIndicator();
+    }
+  } catch (e) {
+    console.warn(`Could not read the server version: ${e && e.message}`);
   }
 }
 
@@ -1475,6 +1532,8 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     sendResponse({
       connected: isConnected,
       serverHealthy: serverHealthy,
+      serverVersion: serverVersion,
+      serverOutdated: connectionPhase === 'connected' && serverHealthy === true && serverIsOutdated(),
       lastHealthOkAt: lastHealthOkAt,
       serverMcpPort: lastServerMcpPort,
       phase: connectionPhase,

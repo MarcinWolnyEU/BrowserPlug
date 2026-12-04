@@ -501,10 +501,11 @@ function chevronIcon() {
 }
 
 // browser.browserAction.getBadgeBackgroundColor returns a [r,g,b,a] ColorArray.
-// Nothing paints it any more -- the badge has no text, so the browser renders none
-// of it -- but the background still writes it per phase, which makes it the one
-// piece of connection state the popup can read straight out of the toolbar button
-// instead of asking for it. Only the channels matter now; expose those.
+// Only the orange "outdated server" badge shows it; in every other phase the badge text
+// is empty and the browser renders none of it. The background writes it per phase all
+// the same, which makes it the one piece of connection state the popup can read straight
+// out of the toolbar button instead of asking for it. Only the channels matter; expose
+// those.
 function badgeColor(c) {
   if (Array.isArray(c) && c.length === 4) {
     const [r, g, b] = c;
@@ -534,15 +535,21 @@ async function renderConnection(state) {
   const action = document.getElementById('connAction');
   if (!status || !action) return;
 
-  let title = 'BrowserPlug', isConnected = false;
+  let title = 'BrowserPlug', isConnected = false, serverOutdated = false;
   try {
     const ba = browser.browserAction;
-    const [bc, tt] = await Promise.all([
-      ba.getBadgeBackgroundColor({}), ba.getTitle({})
+    const [bc, tt, bt] = await Promise.all([
+      ba.getBadgeBackgroundColor({}), ba.getTitle({}),
+      // Empty in every phase but one, so a browser without the getter reads as empty
+      // rather than losing the colour and the title with it.
+      Promise.resolve().then(() => ba.getBadgeText({})).catch(() => '')
     ]);
     title = tt || 'BrowserPlug';
     const col = badgeColor(bc);
-    isConnected = col.g > col.r && col.g > col.b; // green == connected in our palette
+    // "!" is a healthy connection to a server older than this extension. Its badge is
+    // orange, so the colour test below would call it "not connected".
+    serverOutdated = bt === '!';
+    isConnected = serverOutdated || (col.g > col.r && col.g > col.b); // green == connected in our palette
   } catch (e) {
     // Action state unreadable; keep neutral placeholders (never a false "Disconnected").
   }
@@ -550,7 +557,7 @@ async function renderConnection(state) {
   // Descriptor = the tooltip text, minus the redundant app-name prefix.
   const desc = title.replace(/^BrowserPlug:\s*/, '');
 
-  // Tone: the green badge is the healthy connection. Amber while the background is
+  // Tone: the green badge (or the orange "!" one) is the healthy connection. Amber while the background is
   // still trying (connecting / waiting) or holds a socket to a server that is not
   // answering; red for everything else. The verdict is the badge colour; the phase
   // only decides amber over red.
@@ -643,6 +650,8 @@ async function renderConnection(state) {
     });
   }
 
+  renderVersionNotice(serverOutdated);
+
   // The Stop/Reconnect button is the only phase-dependent control. "Stop" is offered
   // only while actively trying (connecting/waiting); everything else offers
   // "Reconnect". Phase comes from the live status; default to Reconnect. The action
@@ -658,6 +667,28 @@ async function renderConnection(state) {
       browser.runtime.sendMessage({ action: action.dataset.action }, () => setTimeout(refreshStatus, 200));
     });
   }
+}
+
+// The notice under the status line: the server is older than this extension. The toolbar
+// badge is the source, like the rest of the line. The 700 ms poll lands here every time,
+// so the link is bound once and only the `hidden` flag moves.
+function renderVersionNotice(show) {
+  const box = document.getElementById('versionNotice');
+  if (!box) return;
+  box.hidden = !show;
+  const link = document.getElementById('versionNoticeLink');
+  if (!link || link.dataset.bound) return;
+  link.dataset.bound = '1';
+  const skew = globalThis.browserplugVersionSkew;
+  if (skew) link.href = skew.UPDATE_DOC_URL;
+  link.addEventListener('click', async (e) => {
+    e.preventDefault();
+    try {
+      await browser.tabs.create({ url: link.href });
+    } catch (err) {
+      console.error('Could not open the update guide:', err);
+    }
+  });
 }
 
 // Lightweight live poll: just the connection status line.

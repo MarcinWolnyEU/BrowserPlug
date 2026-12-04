@@ -154,6 +154,13 @@
     .status .msg { min-width: 0; overflow-wrap: anywhere; }
     .status .msg::first-letter { text-transform: uppercase; }
     .status .msg a { color: inherit; text-decoration: underline; cursor: pointer; }
+    /* Under the strip, in the warn tone: the connection works, but the server is behind. */
+    .pp-notice {
+      margin: -4px 0 12px; padding: 6px 12px; border-radius: 8px; font-size: 12px;
+      background: var(--warn-bg); color: var(--warn-text);
+    }
+    .pp-notice[hidden] { display: none; }
+    .pp-notice a { color: inherit; text-decoration: underline; cursor: pointer; white-space: nowrap; }
 
     /* ---- Cards ---- */
     .card {
@@ -356,6 +363,9 @@
       <div id="status" class="status"><span class="dot"></span><span class="msg">…</span></div>
       <button type="button" class="btn btn-ghost btn-sm" id="connAction">Reconnect</button>
     </div>
+    <!-- Shown by renderVersionNotice() while the toolbar badge reads "!". The link's href
+         comes from version-skew.js. -->
+    <div class="pp-notice" id="versionNotice" hidden>This extension is newer than the BrowserPlug server it is connected to. <a id="versionNoticeLink" href="#">How to update</a></div>
 
     <!-- Server + every connected browser + every MCP client, one row each. Several
          browsers connected at once is a SUPPORTED state (each gets its own row,
@@ -446,6 +456,7 @@
   <script src="usage-pane.js"></script>
   <!-- Chromium-only helpers; popup.js never calls them on Firefox. -->
   <script src="chromium-access.js"></script>
+  <script src="../version-skew.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

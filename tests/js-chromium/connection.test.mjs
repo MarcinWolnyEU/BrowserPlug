@@ -86,6 +86,8 @@ function loadConnection() {
     let nextRetryAt = null;
     let stoppedByUser = false;
     let serverHealthy = null;
+    let serverVersion = null;
+    let serverVersionAsked = false;
     let healthProbeFailures = 0;
     let healthOkThisConnection = false;
     let lastServerMcpPort = null;
@@ -126,7 +128,8 @@ function loadConnection() {
         return false;
       },
       state: () => ({ isConnected, connectionPhase, retryAttempts, stoppedByUser,
-                      current: websocket }),
+                      serverVersion, serverVersionAsked, current: websocket }),
+      seedServerVersion: (v, asked) => { serverVersion = v; serverVersionAsked = asked; },
       setStoppedByUser: (v) => { stoppedByUser = v; }
     };
   `);
@@ -152,6 +155,8 @@ function loadHealthProbe() {
 
     let websocket = null;
     let serverHealthy = null;
+    let serverVersion = null;
+    let serverVersionAsked = false;
     let healthProbeFailures = 0;
     let healthOkThisConnection = false;
     let lastHealthOkAt = null;
@@ -164,15 +169,18 @@ function loadHealthProbe() {
     let lastAuthError = null;
     const HEALTH_PROBE_INTERVAL_MS = 15000;
     const HEALTH_PROBE_FAILURES_BEFORE_RECONNECT = 2;
-    const CONFIG = { pingTimeout: 5000 };
-    function updateActionIndicator() {}
+    const CONFIG = { hostname: 'localhost', pingTimeout: 5000 };
+    // lookUpServerVersion reads the popup's Kilo setting from storage first.
+    const browser = { storage: { sync: { get: async (d) => d } } };
+    let indicatorCalls = 0;
+    function updateActionIndicator() { indicatorCalls++; }
     function markTokenProven() {}   // token section lives outside the sliced probe block
 
     // Every probe's request is parked here until the test settles it — that delay IS
     // the window in which the socket gets replaced.
     const pending = [];
-    function requestFromServer() {
-      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    function requestFromServer(action, data) {
+      return new Promise((resolve, reject) => pending.push({ resolve, reject, action, data }));
     }
 
     let intervals = 0;
@@ -187,6 +195,7 @@ function loadHealthProbe() {
       resetConnectionState: () => {
         serverHealthy = null; healthProbeFailures = 0;
         healthOkThisConnection = false; lastServerMcpPort = null;
+        serverVersion = null; serverVersionAsked = false;
       },
       seed: (s) => {
         if (s.healthOkThisConnection !== undefined) healthOkThisConnection = s.healthOkThisConnection;
@@ -194,9 +203,14 @@ function loadHealthProbe() {
       },
       settle: (i, ok, value) => ok ? pending[i].resolve(value) : pending[i].reject(new Error(value || 'timed out')),
       pendingCount: () => pending.length,
+      pendingAction: (i) => pending[i].action,
+      pendingData: (i) => pending[i].data,
+      indicatorCalls: () => indicatorCalls,
+      // The follow-up request is fire-and-forget behind a storage read: let it run.
+      settledMicrotasks: () => new Promise((r) => setImmediate(r)),
       spendBootstrapBudget: () => { tokenBootstrapAttempts = 99; lastAuthError = 'rejected'; },
       state: () => ({ serverHealthy, healthProbeFailures, healthOkThisConnection,
-                      lastServerMcpPort, current: websocket,
+                      lastServerMcpPort, serverVersion, current: websocket,
                       tokenBootstrapAttempts, lastAuthError })
     };
   `);
@@ -359,7 +373,8 @@ test('a probe on the CURRENT socket still drives the health state (and drops a w
   m.setSocket(sock);
 
   const ok = m.probeServerHealth();
-  m.settle(0, true, { mcp_port: 3456 });
+  // Carries server_version, so no get_connections follow-up shifts the request indexes below.
+  m.settle(0, true, { mcp_port: 3456, server_version: '1.7.5' });
   await ok;
   let s = m.state();
   assert.equal(s.serverHealthy, true);
@@ -418,4 +433,102 @@ test('disconnect stops the health probe and drops the socket', () => {
   // The socket it closed is no longer current, so its close is inert.
   m.sockets[0].fireClose();
   assert.equal(m.reconnectTimersLive(), 0, 'a disconnect()ed socket schedules nothing');
+});
+
+// ---- the server's version, for the "server is older" badge -----------------------
+
+test('a health reply that carries server_version is the whole answer: nothing else is asked', async () => {
+  const m = loadHealthProbe();
+  m.setSocket(m.makeSocket());
+
+  const probe = m.probeServerHealth();
+  m.settle(0, true, { mcp_port: 3456, server_version: '1.7.5' });
+  await probe;
+
+  assert.equal(m.state().serverVersion, '1.7.5');
+  assert.equal(m.pendingCount(), 1, 'only the health request went out');
+});
+
+test('a server from before that field is asked ONCE per connection, through get_connections', async () => {
+  const m = loadHealthProbe();
+  m.setSocket(m.makeSocket());
+
+  const probe = m.probeServerHealth();
+  m.settle(0, true, { mcp_port: 3456 });          // no server_version: an older server
+  await probe;
+  await m.settledMicrotasks();
+  assert.equal(m.pendingCount(), 2, 'the health reply raised one follow-up request');
+  assert.equal(m.pendingAction(1), 'server.get_connections');
+  assert.equal(m.pendingData(1).kilo_details, true, 'the popup\'s own setting, read from storage');
+  assert.equal(m.pendingData(1).server_host, 'localhost');
+
+  const before = m.indicatorCalls();
+  m.settle(1, true, { connections: [
+    { kind: 'extension', version: '1.8.0' },
+    { kind: 'server', version: '1.7.0' },
+  ] });
+  await m.settledMicrotasks();
+  assert.equal(m.state().serverVersion, '1.7.0', 'the version of the row whose kind is server');
+  assert.ok(m.indicatorCalls() > before, 'the toolbar is repainted once the version is known');
+
+  // Later probes on the same connection do not ask again.
+  const again = m.probeServerHealth();
+  m.settle(2, true, { mcp_port: 3456 });
+  await again;
+  await m.settledMicrotasks();
+  assert.equal(m.pendingCount(), 3, 'a second health request, and no second get_connections');
+});
+
+test('when get_connections cannot say either, the version stays unknown and is not asked again', async () => {
+  for (const reply of [{ connections: [{ kind: 'server' }] }, { connections: [] }, {}, 'reject']) {
+    const m = loadHealthProbe();
+    m.setSocket(m.makeSocket());
+    const probe = m.probeServerHealth();
+    m.settle(0, true, { mcp_port: 3456 });
+    await probe;
+    await m.settledMicrotasks();
+    m.settle(1, reply !== 'reject', reply === 'reject' ? 'Request to server timed out' : reply);
+    await m.settledMicrotasks();
+    assert.equal(m.state().serverVersion, null, JSON.stringify(reply));
+
+    const again = m.probeServerHealth();
+    m.settle(2, true, { mcp_port: 3456 });
+    await again;
+    await m.settledMicrotasks();
+    assert.equal(m.pendingCount(), 3, `${JSON.stringify(reply)}: asked once, not retried`);
+  }
+});
+
+test('a version that arrives after the socket was replaced is not kept', async () => {
+  const m = loadHealthProbe();
+  m.setSocket(m.makeSocket());
+  const probe = m.probeServerHealth();
+  m.settle(0, true, { mcp_port: 3456 });
+  await probe;
+  await m.settledMicrotasks();
+
+  m.setSocket(m.makeSocket());                    // reconnect while get_connections is in flight
+  m.resetConnectionState();
+  m.settle(1, true, { connections: [{ kind: 'server', version: '1.0.0' }] });
+  await m.settledMicrotasks();
+
+  assert.equal(m.state().serverVersion, null, 'the old connection\'s answer is not the new one\'s');
+});
+
+test('every new connection attempt forgets the server version and asks again', () => {
+  const m = loadConnection();
+  m.seedServerVersion('1.7.5', true);
+  m.connectToMCPServer();
+  const s = m.state();
+  assert.equal(s.serverVersion, null);
+  assert.equal(s.serverVersionAsked, false);
+});
+
+test('a closed socket forgets the server version it learned', () => {
+  const m = loadConnection();
+  m.connectToMCPServer();
+  m.sockets[0].fireOpen();
+  m.seedServerVersion('1.7.5', true);
+  m.sockets[0].fireClose();
+  assert.equal(m.state().serverVersion, null);
 });

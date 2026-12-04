@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Optional
 
+from browserplug_shared.version import __version__ as BROWSERPLUG_VERSION
 from server.usage_panels import usage_panels
 from server.reporting.reports import SnapshotCache
 
@@ -228,6 +229,9 @@ class WsRpc:
                 "mcp_port": h.mcp_port(),
                 "extension_version": (browser.version if browser is not None
                                       else h.legacy_extension_version()),
+                # The extension compares it with its own version to badge a server
+                # that is older than it (a store update ran ahead of a git checkout).
+                "server_version": BROWSERPLUG_VERSION,
             },
         }, browser=browser)
 

@@ -12,7 +12,7 @@
  * mechanisms (injection, screenshots, body capture, clipboard, proxy) are adapted per
  * the chromium design doc.
  */
-importScripts('shim.js', 'config.js', 'toolbar-icon.js', 'scheme-probe.js', 'connection-journal.js', 'vendor/mlkem.js', 'ws-crypto.js', 'body-censor.js', 'closed-roots.js', 'token-trust.js', 'vendor/period-history.js', 'vendor/anthropic-data.js', 'vendor/openai-data.js', 'vendor/copilot-data.js', 'vendor/mistral-data.js', 'vendor/kilocode-modelnames-data.js', 'vendor/usage-sampler.js');
+importScripts('shim.js', 'config.js', 'toolbar-icon.js', 'version-skew.js', 'scheme-probe.js', 'connection-journal.js', 'vendor/mlkem.js', 'ws-crypto.js', 'body-censor.js', 'closed-roots.js', 'token-trust.js', 'vendor/period-history.js', 'vendor/anthropic-data.js', 'vendor/openai-data.js', 'vendor/copilot-data.js', 'vendor/mistral-data.js', 'vendor/kilocode-modelnames-data.js', 'vendor/usage-sampler.js');
 
 // SINGLE CONNECTION CONSTRAINT: Only one WebSocket connection to MCP server allowed
 let websocket = null;
@@ -116,6 +116,12 @@ let healthProbeTimer = null;        // setInterval handle while connected
 let healthProbeFailures = 0;        // consecutive failures (drives the auto-reconnect)
 let healthOkThisConnection = false; // has any probe succeeded since this socket opened?
 let lastServerMcpPort = null;
+// The server's own version, for the badge that says it is older than this extension.
+// The health reply carries it; a server from before that field is asked once per
+// connection through server.get_connections. null means unknown, and unknown never
+// badges.
+let serverVersion = null;
+let serverVersionAsked = false;
 const HEALTH_PROBE_INTERVAL_MS = 15000;   // <=20s: doubles as the SW keepalive (WS traffic resets the idle timer, Chrome 116+)
 const HEALTH_PROBE_FAILURES_BEFORE_RECONNECT = 2;
 
@@ -126,18 +132,19 @@ const HEALTH_PROBE_FAILURES_BEFORE_RECONNECT = 2;
 // that scheme-probe.js reads for it, because a service worker can see neither a theme
 // nor prefers-color-scheme.
 //
-// The badge carries no TEXT (the icon says what its glyphs used to), so the
-// Firefox-only setBadgeTextColor Chrome lacks is gone from both trees along with
-// the text it coloured. The badge COLOUR is still written: with the text empty
-// nothing renders it, and the popup reads it back as the one piece of connection
-// state it can have synchronously on first paint -- see renderConnection() in
-// popup/popup.js.
+// The badge carries TEXT in one case only: a healthy connection to a server older than
+// this extension shows an orange "!" (version-skew.js decides). Every other phase writes
+// it empty, because the icon says what the old glyphs used to; the Firefox-only
+// setBadgeTextColor Chrome lacks is gone from both trees. The badge COLOUR is written in
+// every phase: with the text empty nothing renders it, and the popup reads colour and
+// text back as the one piece of connection state it can have synchronously on first
+// paint -- see renderConnection() in popup/popup.js.
 function updateActionIndicator() {
   const ba = browser.action;
   if (!ba || !ba.setBadgeText) return; // API unavailable (e.g. during teardown)
 
   const wsUrl = `ws://${CONFIG.hostname}:${CONFIG.port}`;
-  let color, title, icon;
+  let color, title, icon, badgeText = '';
   switch (connectionPhase) {
     case 'connected':
       if (serverHealthy === false) {
@@ -152,6 +159,14 @@ function updateActionIndicator() {
         // answers "what is this button for?" instead of naming the socket.
         color = '#2e7d32'; icon = 'connected';
         title = 'BrowserPlug: Browser is connected to server which then can be used by AI Agents through MCP';
+        if (serverIsOutdated()) {
+          // The one phase that shows badge text. The icon stays the healthy plug: the
+          // connection works, it is the server's build that is behind. Orange, not the
+          // amber of "unhealthy", so the popup can tell the two apart by colour alone.
+          badgeText = '!'; color = '#fd7e14';
+          title = `BrowserPlug: Connected, but the server (v${serverVersion}) is older than this extension `
+            + `(v${browser.runtime.getManifest().version}). Click for how to update.`;
+        }
       }
       break;
     case 'connecting':
@@ -179,15 +194,25 @@ function updateActionIndicator() {
   }
 
   try {
-    // Written empty on every pass, not once at startup: an in-place update leaves
-    // the old build's glyph sitting on the button until the browser restarts.
-    ba.setBadgeText({ text: '' });
+    // Written on every pass, empty in every phase but the outdated-server one, not once
+    // at startup: an in-place update leaves the old build's glyph sitting on the button
+    // until the browser restarts.
+    ba.setBadgeText({ text: badgeText });
     ba.setBadgeBackgroundColor({ color });
     ba.setTitle({ title });
     if (globalThis.browserplugToolbarIcon) globalThis.browserplugToolbarIcon.apply(icon);
   } catch (e) {
     console.error('updateActionIndicator failed:', e);
   }
+}
+
+// True when the server's version is known and lower than this extension's. Sits between
+// updateActionIndicator() and setConnectionPhase() because the tests slice that span.
+function serverIsOutdated() {
+  const skew = globalThis.browserplugVersionSkew;
+  const rt = browser.runtime;
+  if (!skew || !rt || typeof rt.getManifest !== 'function') return false;
+  return skew.serverIsOlder(rt.getManifest().version, serverVersion);
 }
 
 function setConnectionPhase(phase) {
@@ -223,6 +248,8 @@ function connectToMCPServer() {
 
     nextRetryAt = null;
     serverHealthy = null;
+    serverVersion = null;
+    serverVersionAsked = false;
     healthProbeFailures = 0;
     healthOkThisConnection = false;
     lastServerMcpPort = null;
@@ -306,6 +333,7 @@ function connectToMCPServer() {
       isConnected = false;
       stopHealthProbe();
       serverHealthy = null;
+      serverVersion = null;
       if (event && event.code === WS_CLOSE_UNAUTHORIZED) {
         // Journalled as `rejected` by handleUnauthorized, which is the one that knows
         // a 4401 from an ordinary close.
@@ -1106,6 +1134,12 @@ async function probeServerHealth() {
     lastAuthError = null;
     if (data && typeof data.mcp_port === 'number') lastServerMcpPort = data.mcp_port;
     markTokenProven(data && data.mcp_port);
+    if (data && typeof data.server_version === 'string') {
+      serverVersion = data.server_version;
+    } else if (!serverVersionAsked) {
+      serverVersionAsked = true;
+      lookUpServerVersion(ws);
+    }
     // Refresh the browser's window/tab counts on the same tick; the event
     // listeners cover the common changes, this covers everything else (and any
     // push lost while the socket was down) without a timer of its own.
@@ -1123,6 +1157,29 @@ async function probeServerHealth() {
       console.warn('Health probe failed repeatedly; dropping the socket to force a reconnect');
       try { ws.close(); } catch (_) { /* onclose handles the rest */ }
     }
+  }
+}
+
+// A server from before the health reply carried `server_version` still reports its
+// build in the connections list, which names it on the row with kind 'server'. Asked
+// once per connection, never retried: if that fails too the version stays unknown and
+// the button stays quiet.
+async function lookUpServerVersion(ws) {
+  try {
+    // The same kilo_details the popup sends, read from the same setting: leaving it
+    // out would make the server do the per-process Kilo scan this setting turns off.
+    const { kiloLoadDetails } = await browser.storage.sync.get({ kiloLoadDetails: true });
+    const data = await requestFromServer('server.get_connections',
+      { kilo_details: !!kiloLoadDetails, server_host: CONFIG.hostname });
+    if (websocket !== ws) return; // the socket was replaced; its successor asks for itself
+    const rows = data && Array.isArray(data.connections) ? data.connections : [];
+    const row = rows.find((c) => c && c.kind === 'server');
+    if (row && typeof row.version === 'string') {
+      serverVersion = row.version;
+      updateActionIndicator();
+    }
+  } catch (e) {
+    console.warn(`Could not read the server version: ${e && e.message}`);
   }
 }
 
@@ -1441,6 +1498,8 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     sendResponse({
       connected: isConnected,
       serverHealthy: serverHealthy,
+      serverVersion: serverVersion,
+      serverOutdated: connectionPhase === 'connected' && serverHealthy === true && serverIsOutdated(),
       lastHealthOkAt: lastHealthOkAt,
       serverMcpPort: lastServerMcpPort,
       phase: connectionPhase,

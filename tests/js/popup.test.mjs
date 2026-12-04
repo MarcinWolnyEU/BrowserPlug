@@ -36,6 +36,7 @@ const POPUP_HTML = readFileSync(path.join(__dirname, '../../extension-gecko/popu
 const POPUP_JS = readFileSync(path.join(__dirname, '../../extension-gecko/popup/popup.js'), 'utf8');
 const BG_SRC = readFileSync(path.join(__dirname, '../../extension-gecko/background.js'), 'utf8');
 const DEEPSEEK_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/deepseek-view.js'), 'utf8');
+const VERSION_SKEW = readFileSync(path.join(__dirname, '../../extension-gecko/version-skew.js'), 'utf8');
 const POPUP_TABS = readFileSync(path.join(__dirname, '../../extension-gecko/popup/popup-tabs.js'), 'utf8');
 const USAGE_PANE = readFileSync(path.join(__dirname, '../../extension-gecko/popup/usage-pane.js'), 'utf8');
 const COPILOT_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/copilot-view.js'), 'utf8');
@@ -60,11 +61,12 @@ function loadUpdateActionIndicator() {
     'updateActionIndicator() not found in background.js between its anchors '
     + '("function updateActionIndicator()" .. "function setConnectionPhase(") — the '
     + 'anchors moved; re-point them at the real function rather than deleting this test');
-  // Its globals, in order: the WebExtension namespace, the live config, and the four
-  // pieces of connection state the button is computed from.
+  // Its globals, in order: `globalThis` (where version-skew.js registers), the
+  // WebExtension namespace, the live config, and the five pieces of connection state the
+  // button is computed from.
   // eslint-disable-next-line no-new-func
-  const factory = new Function('browser', 'CONFIG', 'connectionPhase', 'serverHealthy',
-    'retryAttempts', 'nextRetryAt',
+  const factory = new Function('globalThis', 'browser', 'CONFIG', 'connectionPhase',
+    'serverHealthy', 'retryAttempts', 'nextRetryAt', 'serverVersion',
     `${BG_SRC.slice(start, end)}\nreturn updateActionIndicator();`);
   return (...globals) => factory(...globals);
 }
@@ -95,8 +97,17 @@ function makeBadge(status, config) {
     setBadgeBackgroundColor: ({ color }) => { wrote.color = color; },
     setTitle: ({ title }) => { wrote.title = title; },
   };
+  // The background's own copy of version-skew.js, and the version of the extension it is
+  // part of (independent of the popup's mocked manifest below).
+  const backgroundGlobal = {};
+  // eslint-disable-next-line no-new-func
+  new Function('globalThis', VERSION_SKEW)(backgroundGlobal);
   realUpdateActionIndicator(
-    { browserAction: recordingAction },
+    backgroundGlobal,
+    {
+      browserAction: recordingAction,
+      runtime: { getManifest: () => ({ version: status.extensionVersion || '1.8.0' }) },
+    },
     // maxRetries -1 == background.js's default (infinite): no "/N" in the tooltip.
     { hostname: config.hostname, port: config.port, maxRetries: -1 },
     status.phase || (status.connected ? 'connected' : 'disconnected'),
@@ -105,15 +116,20 @@ function makeBadge(status, config) {
     status.serverHealthy === undefined ? true : status.serverHealthy,
     status.retryAttempts || 0,
     status.nextRetryAt === undefined ? null : status.nextRetryAt,
+    // The server's own version, as the health reply or the connections list gave it.
+    status.serverVersion === undefined ? null : status.serverVersion,
   );
   assert.ok(wrote.color !== undefined && wrote.title !== undefined,
     'updateActionIndicator() wrote nothing — its browserAction guard rejected the mock');
-  assert.equal(wrote.text, '',
-    'updateActionIndicator() wrote badge TEXT; the toolbar icon carries the state now '
-    + '(tests/js/toolbar-icon.test.mjs pins that, this just keeps the mock honest)');
+  // Badge text exists in one case only: an older server. A fixture that names one says so
+  // with serverOutdated; every other fixture must leave the badge empty.
+  assert.equal(wrote.text, status.serverOutdated ? '!' : '',
+    'updateActionIndicator() wrote unexpected badge TEXT; the toolbar icon carries the '
+    + 'state now (tests/js/toolbar-icon.test.mjs pins that, this just keeps the mock honest)');
   return {
     getBadgeBackgroundColor: () => Promise.resolve(hexToColorArray(wrote.color)),
     getTitle: () => Promise.resolve(wrote.title),
+    getBadgeText: () => Promise.resolve(wrote.text),
   };
 }
 
@@ -125,7 +141,7 @@ function makeBadge(status, config) {
 function makeBrowserMock(storage, connectionStatus,
                         { failConfigRead = false, connections = null,
                           platformOs = null, proxyGranted = false,
-                          permissionRequests = [], localStore = {} } = {}) {
+                          permissionRequests = [], localStore = {}, tabsCreated = [] } = {}) {
   const live = connectionStatus.config || {};
   const config = {
     hostname: live.hostname || storage.testHostname || storage.hostname || 'localhost',
@@ -177,7 +193,10 @@ function makeBrowserMock(storage, connectionStatus,
       contains: () => Promise.resolve(proxyGranted),
       request: (what) => { permissionRequests.push(what); return Promise.resolve(true); },
     },
-    tabs: { query: () => Promise.resolve([]), update: () => Promise.resolve() },
+    tabs: {
+      query: () => Promise.resolve([]), update: () => Promise.resolve(),
+      create: (details) => { tabsCreated.push(details); return Promise.resolve({}); },
+    },
     menus: undefined,
   };
 }
@@ -216,8 +235,10 @@ async function initPopup({
   }
   const { window, pageReady } = createTestPage(html);
   const permissionRequests = [];
+  const tabsCreated = [];
   const browserMock = makeBrowserMock(storage, connectionStatus,
-    { failConfigRead, connections, platformOs, proxyGranted, permissionRequests, localStore });
+    { failConfigRead, connections, platformOs, proxyGranted, permissionRequests, localStore,
+      tabsCreated });
   if (engine === 'chromium') {
     // Chrome, Edge and Brave define `chrome` and no `browser`; popup.js tells them apart by that.
     window.chrome = browserMock;
@@ -246,6 +267,8 @@ async function initPopup({
   // that is ABOUT one of those views names it in `vendors` and gets it evaluated first,
   // in the order popup.html loads them.
   for (const src of vendors) window.eval(src);
+  // popup.html loads version-skew.js just before popup.js, which reads it at render time.
+  window.eval(VERSION_SKEW);
   window.eval(POPUP_JS);
   await pageReady;
   await flush();
@@ -270,7 +293,7 @@ async function initPopup({
     }
     await flush();
   };
-  return { window, document: window.document, consoleErrors, permissionRequests };
+  return { window, document: window.document, consoleErrors, permissionRequests, tabsCreated };
 }
 
 // Did anything get swallowed into updateDisplay's catch? (The catch is the only
@@ -1902,5 +1925,117 @@ test('popup (Firefox): the Chromium wording and switch stay out of the way', asy
     assert.equal(document.getElementById('proxyAccessGrant').hidden, true);
   } finally {
     window.close();
+  }
+});
+
+// --- the server is older than this extension --------------------------------
+// The toolbar button then carries an orange "!" (the REAL updateActionIndicator writes it,
+// given a serverVersion below the extension's), and the popup has to read that as
+// "connected", not as a colour that is not green.
+
+const OUTDATED = {
+  connected: true, phase: 'connected', retryAttempts: 0,
+  serverVersion: '1.7.5', extensionVersion: '1.8.0', serverOutdated: true,
+};
+
+test('no notice while the server is current, or its version is not known', async () => {
+  for (const extra of [{}, { serverVersion: '1.8.0', extensionVersion: '1.8.0' },
+    { serverVersion: null }, { serverVersion: '2.0.0', extensionVersion: '1.8.0' }]) {
+    const { window, document } = await initPopup({
+      storage: { hostname: 'localhost', port: 8772 },
+      connectionStatus: { connected: true, phase: 'connected', retryAttempts: 0, ...extra },
+    });
+    try {
+      assert.equal(document.getElementById('versionNotice').hidden, true, JSON.stringify(extra));
+      assert.equal(statusLine(document), 'Connected');
+    } finally {
+      window.close();
+    }
+  }
+});
+
+test('an older server: the line still says Connected, and the notice carries the link', async () => {
+  const { window, document } = await initPopup({
+    storage: { hostname: 'localhost', port: 8772 },
+    connectionStatus: OUTDATED,
+  });
+  try {
+    // The badge the popup reads is the orange "!" one.
+    assert.equal(await window.browser.browserAction.getBadgeText({}), '!');
+    assert.deepEqual(await window.browser.browserAction.getBadgeBackgroundColor({}),
+      [0xfd, 0x7e, 0x14, 255]);
+    // Orange has no green channel on top, so only the text can say "connected".
+    assert.equal(statusLine(document), 'Connected', 'not the tooltip text');
+    assert.equal(statusClass(document), 'status ok');
+    assert.equal(document.getElementById('statusStrip').className, 'pp-status ok');
+    assert.equal(document.getElementById('status').title,
+      'Connected, but the server (v1.7.5) is older than this extension (v1.8.0). '
+      + 'Click for how to update.', 'the full sentence stays one hover away');
+
+    const notice = document.getElementById('versionNotice');
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent.trim(),
+      'This extension is newer than the BrowserPlug server it is connected to. How to update');
+    const link = notice.querySelector('a');
+    assert.equal(link.textContent, 'How to update');
+    assert.equal(link.href,
+      'https://github.com/MarcinWolnyEU/browserplug/blob/main/docs/update.md');
+  } finally {
+    window.close();
+  }
+});
+
+test('the "How to update" link opens the guide in a new tab', async () => {
+  const { window, document, tabsCreated } = await initPopup({
+    storage: { hostname: 'localhost', port: 8772 },
+    connectionStatus: OUTDATED,
+  });
+  try {
+    const link = document.getElementById('versionNoticeLink');
+    const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    await flush();
+    assert.equal(click.defaultPrevented, true, 'the popup itself must not navigate');
+    assert.deepEqual(tabsCreated.map((t) => t.url),
+      ['https://github.com/MarcinWolnyEU/browserplug/blob/main/docs/update.md']);
+  } finally {
+    window.close();
+  }
+});
+
+test('the 700 ms poll leaves the notice link alone, so a click that straddles a tick lands', async () => {
+  const { window, document } = await initPopup({
+    storage: { hostname: 'localhost', port: 8772 },
+    connectionStatus: OUTDATED,
+  });
+  try {
+    const link = document.getElementById('versionNoticeLink');
+    for (let i = 0; i < 3; i++) {
+      window.refreshStatus(); // what each poll tick calls
+      await flush();
+      await flush();
+    }
+    assert.equal(document.getElementById('versionNoticeLink'), link, 'the same node, not a rebuilt one');
+    assert.equal(document.getElementById('versionNotice').hidden, false);
+  } finally {
+    window.close();
+  }
+});
+
+test('an older server does not hide a real problem: unhealthy and disconnected get no notice', async () => {
+  for (const status of [
+    { connected: true, phase: 'connected', serverHealthy: false, serverVersion: '1.0.0' },
+    { connected: false, phase: 'disconnected', serverVersion: '1.0.0' },
+    { connected: false, phase: 'waiting', retryAttempts: 2, serverVersion: '1.0.0' },
+  ]) {
+    const { window, document } = await initPopup({
+      storage: { hostname: 'localhost', port: 8772 }, connectionStatus: status,
+    });
+    try {
+      assert.equal(document.getElementById('versionNotice').hidden, true, status.phase);
+      assert.doesNotMatch(statusLine(document), /^Connected$/, status.phase);
+    } finally {
+      window.close();
+    }
   }
 });

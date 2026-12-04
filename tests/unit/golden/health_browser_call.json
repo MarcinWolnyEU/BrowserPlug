@@ -4,6 +4,7 @@
   "server_pid": 4242,
   "server_version": "<SERVER_VERSION>",
   "version_warning": "Browser Firefox Developer Edition (PID 111) has a newer version (7.7.4) than the server (<SERVER_VERSION>), Browser remote-192.168.0.7 (PID unknown) has a newer version (7.7.3) than the server (<SERVER_VERSION>), Launcher for Claude Code (PID 888) has a newer version (7.7.4) than the server (<SERVER_VERSION>), after finishing the current tasks notify the user that he should update the server to 7.7.4, version mismatch can cause unpredictable issues",
+  "version_notice": "Browser Firefox Developer Edition (PID 111) has a newer version (7.7.4) than the server (<SERVER_VERSION>). Browser remote-192.168.0.7 (PID unknown) has a newer version (7.7.3) than the server (<SERVER_VERSION>). Launcher for Claude Code (PID 888) has a newer version (7.7.4) than the server (<SERVER_VERSION>). Update the BrowserPlug server to 7.7.4.",
   "started": "2026-09-29 10:57:57",
   "uptime_seconds": 3723,
   "ws_port": 8772,

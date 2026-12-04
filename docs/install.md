@@ -330,6 +330,7 @@ ports out of these scripts ([server.md](server.md#ports) says why).
 | The server exits with `Another healthy BrowserPlug server already holds the instance lock` | A server is already running; use it. `python server/control.py restart` replaces it. |
 | The server exits with `Refusing to start a second instance` | A stuck server holds the lock. `python server/preflight.py` names the process and how to end it. |
 | The launcher's log shows `uv was not found` or `BROWSERPLUG_SERVER_PYTHON names …, which does not exist` | Set `BROWSERPLUG_SERVER_PYTHON` to the venv's python in the client's `env` block, then restart the client. |
+| The toolbar button shows an orange `!`: the server is older than the extension | Update the server: [update.md](update.md). |
 | The server fails after an update, or preflight lists missing dependencies | Run `python server/control.py shutdown`, rerun the `pip install --requirements-from-script` line, then `python server/control.py start`. |
 | With uv: `ServerEnvError`, a restart refused with `deps_changed`, or `server_env_damaged` in `/health` | Run `python server/control.py shutdown`, then `python server/control.py start`; the start rebuilds the environment. |
 | You need the logs | `browserplug-server.log` in the checkout, or `BROWSERPLUG_LOG_FILE`; a failed start leaves `*.startup.log` files beside it ([server.md](server.md#logs)). |

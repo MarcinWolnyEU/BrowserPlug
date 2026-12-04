@@ -32,6 +32,19 @@ pids, so the mapping from a pid to its version survives the merge in every case.
 A party whose version we cannot read is skipped rather than guessed at, with ONE
 deliberate exception: a launcher that reports no version at all (`unversioned=True`)
 predates version reporting itself, so it is *known* to be older and says so.
+
+The same finding has a second text, for a person: `build_version_notice` (/health's
+`version_notice`, shown in the extension's Options). It uses the same clauses, each as
+its own sentence, and swaps the agent-facing tail for what the reader should do:
+
+    Browser Zen Browser (PID 38288) has a newer version (1.7.6) than the server (1.7.5).
+    Launcher for Claude Code (PID 12345) has an older version (1.7.4) than the server
+    (1.7.5). Update the BrowserPlug server to 1.7.6. Restart Claude Code.
+
+"Update the BrowserPlug server to X." when anything is newer than the server, "Restart
+<client>." for an older launcher, "Update the extension in <browser>." for an older
+extension, in that order. The warning stays as it is for agents (server_info, preflight,
+control.py status); the notice is only for the extension's own pages.
 """
 from __future__ import annotations
 
@@ -140,26 +153,22 @@ def _spread_clause(kind: str, relation: str, name: str,
     return (f"{who} have {relation} versions than the server ({server_version}): {listed}")
 
 
-def build_version_warning(server_version: str,
-                          parties: Sequence[Dict[str, Any]]) -> Optional[str]:
-    """The /health `version_warning` string, or None when nothing is out of step.
+Groups = Dict[Tuple[str, str], Dict[str, Dict[str, List[Any]]]]
 
-    server_version: this process's version (shared-py/browserplug_shared/version.py).
-    parties: dicts of {kind: "browser"|"launcher", name, pid, version, unversioned?}.
-        Order does not matter — the output is sorted (newer first, then browsers before
-        launchers, then newest version first) so the same fleet always produces the same
-        sentence.
 
-    Parties that would otherwise repeat a clause word for word are merged into one:
-    seven Claude Code launchers behind seven Claude Code sessions is the ordinary state
-    of this machine, and seven near-identical sentences buried the two facts a reader
-    needs — which versions are out there, and which pids to restart.
+def _collect(server_version: str,
+             parties: Sequence[Dict[str, Any]]) -> Optional[Tuple[Groups, str]]:
+    """Sort every party that is out of step into (groups, newest), or None when none is.
+
+    groups maps (relation, kind) -> name -> version text -> [pid, ...], relation being
+    "newer" or "older" than the server. newest is the highest version seen anywhere,
+    the server's own included. Both texts are built from this one result, so they cannot
+    disagree about who is out of step.
     """
     if not parse_version(server_version):
         return None  # nothing to compare against; never warn on our own bad input
 
-    # (relation, kind) -> name -> version text -> [pid, ...]
-    groups: Dict[Tuple[str, str], Dict[str, Dict[str, List[Any]]]] = {}
+    groups: Groups = {}
     newest = server_version
 
     for party in parties or []:
@@ -182,12 +191,19 @@ def build_version_warning(server_version: str,
         by_name = groups.setdefault((relation, kind), {})
         by_name.setdefault(name, {}).setdefault(version_text, []).append(party.get("pid"))
 
-    if not groups:
-        return None
+    return (groups, newest) if groups else None
 
+
+def _group_order(groups: Groups) -> List[Tuple[str, str]]:
+    """Newer before older, then browsers before launchers."""
+    return sorted(groups, key=lambda k: (0 if k[0] == "newer" else 1,
+                                         0 if k[1] == "browser" else 1))
+
+
+def _clauses(groups: Groups, server_version: str) -> List[str]:
+    """The "who has which version" clauses, merged and in their fixed order."""
     clauses: List[str] = []
-    for relation, kind in sorted(groups, key=lambda k: (0 if k[0] == "newer" else 1,
-                                                        0 if k[1] == "browser" else 1)):
+    for relation, kind in _group_order(groups):
         by_name = groups[(relation, kind)]
         pending: List[Tuple[Tuple[int, ...], str, str]] = []  # (top version, name, clause)
 
@@ -214,7 +230,82 @@ def build_version_warning(server_version: str,
         pending.sort(key=lambda item: item[1])            # by name, then
         pending.sort(key=lambda item: item[0], reverse=True)  # newest version first
         clauses.extend(clause for _, _, clause in pending)
+    return clauses
 
+
+def build_version_warning(server_version: str,
+                          parties: Sequence[Dict[str, Any]]) -> Optional[str]:
+    """The /health `version_warning` string, or None when nothing is out of step.
+
+    server_version: this process's version (shared-py/browserplug_shared/version.py).
+    parties: dicts of {kind: "browser"|"launcher", name, pid, version, unversioned?}.
+        Order does not matter — the output is sorted (newer first, then browsers before
+        launchers, then newest version first) so the same fleet always produces the same
+        sentence.
+
+    Parties that would otherwise repeat a clause word for word are merged into one:
+    seven Claude Code launchers behind seven Claude Code sessions is the ordinary state
+    of this machine, and seven near-identical sentences buried the two facts a reader
+    needs — which versions are out there, and which pids to restart.
+    """
+    found = _collect(server_version, parties)
+    if found is None:
+        return None
+    groups, newest = found
+    clauses = _clauses(groups, server_version)
     if any(relation == "newer" for relation, _ in groups):
         clauses.append(_TAIL.format(newest=newest))
     return ", ".join(clauses)
+
+
+def _names_text(names: Sequence[str], unnamed: bool, fallback: str, others: str) -> str:
+    """"Claude Code and Kilo CLI", or the fallback when no party carries a name."""
+    listed = [n for n in names if n]
+    if not listed:
+        return fallback
+    text = _join_and(listed)
+    return f"{text} and {others}" if unnamed else text
+
+
+def build_version_notice(server_version: str,
+                         parties: Sequence[Dict[str, Any]]) -> Optional[str]:
+    """The same finding as build_version_warning, worded for a person; None when in step.
+
+    Same inputs and the same "who has which version" clauses, so the two texts always
+    agree about what is out of step. They differ in what follows: the warning's tail is
+    an instruction to an agent, this text addresses the reader and names the fix. Each
+    clause and each action is its own sentence:
+
+        Browser Zen Browser (PID 38288) has a newer version (1.7.6) than the server
+        (1.7.5). Launcher for Claude Code (PID 12345) has an older version (1.7.4) than
+        the server (1.7.5). Update the BrowserPlug server to 1.7.6. Restart Claude Code.
+
+    Actions, in this order, each only when it applies:
+      * something is newer than the server (a browser's extension or a launcher):
+        "Update the BrowserPlug server to {newest}." (newest = highest version seen);
+      * a launcher is older: "Restart {client names}." (a launcher is replaced when the
+        MCP client that spawned it restarts); unnamed launchers fall back to "the MCP
+        client";
+      * a browser's extension is older: "Update the extension in {browser names}.".
+    """
+    found = _collect(server_version, parties)
+    if found is None:
+        return None
+    groups, newest = found
+    sentences = [clause + "." for clause in _clauses(groups, server_version)]
+
+    if any(relation == "newer" for relation, _ in groups):
+        sentences.append(f"Update the BrowserPlug server to {newest}.")
+
+    launchers = groups.get(("older", "launcher"))
+    if launchers:
+        names = sorted(n for n in launchers if n)
+        sentences.append("Restart " + _names_text(
+            names, "" in launchers, "the MCP client", "any other MCP client") + ".")
+
+    browsers = groups.get(("older", "browser"))
+    if browsers:
+        names = sorted(n for n in browsers if n)
+        sentences.append("Update the extension in " + _names_text(
+            names, "" in browsers, "the browser", "any other browser") + ".")
+    return " ".join(sentences)

@@ -96,6 +96,19 @@ class TestBrowserPlugServer:
         assert reply["data"]["mcp_port"] == server.mcp_port
 
     @pytest.mark.asyncio
+    async def test_server_health_reply_carries_the_server_version(self, server, mock_websocket):
+        """The extension badges a server older than itself from this field, so the
+        health reply must carry the build's own version string, not a copy of it."""
+        from browserplug_shared.version import __version__
+
+        server.extension_connection = mock_websocket
+        await server.handle_extension_message(json.dumps({
+            "id": "health_002", "type": "request", "action": "server.health", "data": {}}))
+
+        reply = json.loads(mock_websocket.send.call_args[0][0])
+        assert reply["data"]["server_version"] == __version__
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("sent,expected", [(False, False), (True, True)])
     async def test_get_connections_honours_kilo_details_off_switch(
             self, server, mock_websocket, sent, expected):
