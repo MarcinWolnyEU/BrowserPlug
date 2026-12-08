@@ -129,7 +129,7 @@
         (usage.signedOut ? 'No chat.mistral.ai session in this browser profile.'
           : 'Mistral usage unavailable: ' + (usage.error || 'fetch failed'))
         + '\nSign in to chat.mistral.ai in this browser profile to see the usage bar.'
-        + '\nDetails: Options ▸ Advanced ▸ Mistral AI sessions.');
+        + '\nDetails: Options ▸ Usage ▸ Mistral AI sessions.');
     }
     const wrap = document.createElement('span');
     wrap.style.cssText = 'display:inline-flex; align-items:center; gap:4px; vertical-align:middle; margin:0 2px;';
@@ -167,14 +167,14 @@
 
   // ---- Options card -------------------------------------------------------------
 
-  // The sign-in line on Options ▸ Advanced ▸ Mistral AI sessions, from one forced read.
+  // The sign-in line on Options ▸ Usage ▸ Mistral AI sessions, from one forced read.
   // Pure, so options.js only paints it: { tone: 'ok'|'warn'|'bad', text, help, signIn }
   // where signIn says whether to offer the "Open chat.mistral.ai" button. The usage is read
   // from admin.mistral.ai, but the session is made at chat.mistral.ai.
   function authState(data, failure) {
     const reason = String((data && data.error) || failure || '');
     // No answer at all within the store's timeout: a stuck browser connection, not a
-    // sign-in problem (the Usage pane explains it the same way).
+    // sign-in problem (the popup's Usage pane explains it the same way).
     if (data && data.stalled) {
       return {
         tone: 'bad', signIn: false,

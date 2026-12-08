@@ -1442,7 +1442,7 @@ function sendError(id, code, message, details = {}) {
 // the refresh rate) lives in vendor/anthropic-data.js (AnthropicData.createUsageStore),
 // mirroring how server/usage_panels/kilocode_data.py owns Kilo's data. Here we just instantiate it
 // with this extension's storage, keep the refresh setting in sync (Options ▸
-// Advanced), and expose it to the popup via the getClaudeUsage message. (Numbers
+// Usage), and expose it to the popup via the getClaudeUsage message. (Numbers
 // are ACCOUNT-WIDE; fetching rides the <all_urls> claude.ai cookies, no new perm.)
 const claudeUsageStore = AnthropicData.createUsageStore({ local: browser.storage.local });
 // The same, for OpenAI (vendor/openai-data.js). Its `local` holds only the weekly samples

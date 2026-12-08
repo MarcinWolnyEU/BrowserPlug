@@ -1057,7 +1057,7 @@ test('no other client row gets the DeepSeek windows', async () => {
 });
 
 // --- Where an indicator is allowed to appear --------------------------------
-// Options ▸ Advanced ▸ <provider> sessions, three answers: 'disabled', 'tab' (the Usage
+// Options ▸ Usage ▸ <provider> sessions, three answers: 'disabled', 'tab' (the Usage
 // tab only) and 'client' (the Usage tab and the client's row, where these have always
 // been). The setting decides ONE thing per provider, and getting it wrong is invisible
 // (a bar in two places, or in neither), so each mode is pinned end to end.

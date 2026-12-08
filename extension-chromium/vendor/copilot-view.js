@@ -211,7 +211,7 @@
           (usage.signedOut ? 'No github.com session in this browser profile.'
             : 'Copilot usage unavailable: ' + (usage.error || 'fetch failed'))
           + '\nSign in to github.com in this browser profile to see the quota.'
-          + '\nDetails: Options ▸ Advanced ▸ GitHub Copilot sessions.'));
+          + '\nDetails: Options ▸ Usage ▸ GitHub Copilot sessions.'));
       } else if (accountMismatch(usage, conn)) {
         parts.push(marker('other account', mismatchText(usage, conn)));
       } else if (primaryQuota(usage)) {
@@ -270,13 +270,13 @@
 
   // ---- Options card -------------------------------------------------------------
 
-  // The sign-in line on Options ▸ Advanced ▸ GitHub Copilot sessions, from one forced
+  // The sign-in line on Options ▸ Usage ▸ GitHub Copilot sessions, from one forced
   // read. Pure, so options.js only paints it: { tone: 'ok'|'warn'|'bad', text, help,
   // signIn } where signIn says whether to offer the "Open github.com" button.
   function authState(data, failure) {
     const reason = String((data && data.error) || failure || '');
     // No answer at all within the store's timeout: a stuck browser connection, not a
-    // sign-in problem (the Usage pane explains it the same way).
+    // sign-in problem (the popup's Usage pane explains it the same way).
     if (data && data.stalled) {
       return {
         tone: 'bad', signIn: false,

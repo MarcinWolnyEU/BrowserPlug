@@ -773,7 +773,7 @@ async function updateConnections() {
     // Kilo: resolve provider/model display names via models.dev.
     kiloClarifyNames: true
   });
-  // The per-provider indicators (Options ▸ Advanced ▸ <provider> sessions). Only
+  // The per-provider indicators (Options ▸ Usage ▸ <provider> sessions). Only
   // 'client' puts anything on a row down here; 'tab' keeps it on the Usage tab and
   // 'disabled' shows it nowhere.
   const provider = await readProviderSettings();
@@ -971,7 +971,7 @@ async function updateConnections() {
           na.className = 'conn-na';
           na.title = 'Account usage unavailable: ' + (claudeUsage.error || 'fetch failed') +
             '\nSign in to claude.ai in this browser profile to restore the usage bars.' +
-            '\nDetails: Options ▸ Advanced ▸ Anthropic sessions.';
+            '\nDetails: Options ▸ Usage ▸ Anthropic sessions.';
           na.textContent = 'usage n/a';
           if (inlineEl) inlineEl.insertBefore(na, inlineEl.firstChild);
           else inlineEl = na;
@@ -992,7 +992,7 @@ async function updateConnections() {
             ? 'No chatgpt.com session in this browser profile.'
             : 'Account usage unavailable: ' + (openaiUsage.error || 'fetch failed'))
             + '\nSign in to chatgpt.com in this browser profile to restore the usage bar.'
-            + '\nDetails: Options ▸ Advanced ▸ OpenAI sessions.';
+            + '\nDetails: Options ▸ Usage ▸ OpenAI sessions.';
           na.textContent = openaiUsage.signedOut ? 'signed out' : 'usage n/a';
           if (inlineEl) inlineEl.insertBefore(na, inlineEl.firstChild);
           else inlineEl = na;

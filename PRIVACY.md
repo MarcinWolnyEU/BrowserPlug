@@ -84,7 +84,7 @@ None goes to the author.
 
 The account requests read usage numbers, plan tier, reset times and, for GitHub, your login
 and, for Mistral, your plan name and account id, never conversations. To stop one, set its card to Disabled
-under Options ▸ Advanced (Anthropic, OpenAI, GitHub Copilot or Mistral AI sessions). Disabled
+under Options ▸ Usage (Anthropic, OpenAI, GitHub Copilot or Mistral AI sessions). Disabled
 stops the request, not just the display, and so does signing out of the site in this profile.
 For `models.dev`, untick Kilo sessions ▸ "Clarify model & provider names". The WAN requests have
 no switch: saving your own public address skips `ident.me`, and not opening the WAN panel skips

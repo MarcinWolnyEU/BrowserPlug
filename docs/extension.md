@@ -91,13 +91,18 @@ sync to your other devices. The Test box previews a pasted sample, which stays o
 The setting also covers traffic already captured. Credential headers (`Authorization`,
 `Cookie`, `Set-Cookie`, API-key, session and CSRF headers) are always `<redacted>`.
 
+### Usage
+
+The provider cards live here: Anthropic, OpenAI, GitHub Copilot, Mistral AI, DeepSeek and Kilo.
+See [AI provider usage panels](#ai-provider-usage-panels) for what each one does.
+
 ### Advanced
 
 "Advanced connection settings" holds Retry Interval (5000 ms), Max Retry Attempts (-1, no
 limit) and Ping Timeout (5000 ms). "Reset all settings to Defaults" asks first, then clears
 the extension's settings, including a typed Connection token, and deletes the server's
 `config.json` (network mode, default browser). A server bound beyond `localhost` restarts onto
-the default bind. The server's master token stays. The provider cards are also here.
+the default bind. The server's master token stays.
 
 "Closed shadow roots" has one checkbox, "Read closed shadow roots", off by default. A web
 component can keep its content in a closed shadow root, and with the box off BrowserPlug reads
@@ -119,7 +124,7 @@ timings. "Server health" has the health report and a "Restart server…" button.
 ## AI provider usage panels
 
 The popup can show how much of a provider's allowance is left, next to the client that spends
-it, using the profile's logged-in session. Each provider's card under Options ▸ Advanced
+it, using the profile's logged-in session. Each provider's card under Options ▸ Usage
 offers "Disabled", "Visible only in Usage tab" and "Visible in Usage tab and below client".
 Disabled stops the requests too.
 
@@ -145,5 +150,5 @@ restart clears it; reloading the extension does not.
 
 Kilo CLI, pi and GitHub Copilot Chat rows also show a badge with the session's provider and
 model, read by the server from those clients' log files. Clear "Load Kilo session details from
-its logs" (Advanced ▸ Kilo sessions) to stop that. [PRIVACY.md](../PRIVACY.md) lists every host
+its logs" (Usage ▸ Kilo sessions) to stop that. [PRIVACY.md](../PRIVACY.md) lists every host
 the extension contacts.

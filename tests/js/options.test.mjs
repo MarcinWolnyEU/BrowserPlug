@@ -2443,3 +2443,27 @@ test('options: the box shows what is stored, and Reset to defaults turns it off'
     window.close();
   }
 });
+
+// ---- Usage tab: the provider cards live in their own pane ---------------------------------
+
+test('options: tabs run General, Usage, Advanced, Health; provider cards are in Usage, connection and shadow-root cards stay in Advanced', async () => {
+  const { window } = await initOptions();
+  try {
+    const doc = window.document;
+    const tabs = [...doc.querySelectorAll('.nav-item[role="tab"]')].map((t) => t.dataset.tab);
+    assert.deepEqual(tabs, ['general', 'usage', 'advanced', 'health']);
+    const panes = [...doc.querySelectorAll('main.content > section.pane')].map((p) => p.id);
+    assert.deepEqual(panes, ['pane-general', 'pane-usage', 'pane-advanced', 'pane-health']);
+    const usage = doc.getElementById('pane-usage');
+    const advanced = doc.getElementById('pane-advanced');
+    assert.equal(usage.getAttribute('aria-labelledby'), 'tab-usage');
+    assert.equal(doc.getElementById('tab-usage').getAttribute('aria-controls'), 'pane-usage');
+    for (const id of ['anthropicDisplayMode', 'openaiDisplayMode', 'copilotDisplayMode', 'mistralDisplayMode', 'kiloLoadDetails', 'deepseekPeakLeadMinutes']) {
+      assert.ok(usage.querySelector('#' + id), id + ' is not in the Usage pane');
+      assert.equal(advanced.querySelector('#' + id), null, id + ' is still in the Advanced pane');
+    }
+    for (const id of ['readClosedShadowRoots', 'retryInterval']) {
+      assert.ok(advanced.querySelector('#' + id), id + ' left the Advanced pane');
+    }
+  } finally { window.close(); }
+});

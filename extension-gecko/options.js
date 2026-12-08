@@ -155,7 +155,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     // Health tab as the initial tab starts the map's polling via selectTab().
     initConnectionMap();
 
-    // Sidebar tab navigation (General / Advanced / Health)
+    // Sidebar tab navigation (General / Usage / Advanced / Health)
     initTabs();
 
     // Fill the "Default: N" port hint from the shared constant so it can't drift
@@ -1428,7 +1428,7 @@ async function refreshAnthropicAuth() {
     }
 
     // No answer at all within the store's timeout: a stuck browser connection, not a
-    // sign-in problem (the Usage pane explains it the same way).
+    // sign-in problem (the popup's Usage pane explains it the same way).
     if (data && data.stalled) {
         dot.className = 'token-state-dot bad';
         text.textContent = 'claude.ai is not answering BrowserPlug.';
@@ -1601,7 +1601,7 @@ async function refreshOpenAIAuth() {
     }
 
     // No answer at all within the store's timeout: a stuck browser connection, not a
-    // sign-in problem (the Usage pane explains it the same way).
+    // sign-in problem (the popup's Usage pane explains it the same way).
     if (data && data.stalled) {
         dot.className = 'token-state-dot bad';
         text.textContent = 'chatgpt.com is not answering BrowserPlug.';
@@ -2173,7 +2173,7 @@ function showStatus(message, type) {
 }
 
 // ============================================================================
-// Sidebar tab navigation (General / Advanced / Health)
+// Sidebar tab navigation (General / Usage / Advanced / Health)
 // ============================================================================
 
 const TAB_STORAGE_KEY = 'browserplugOptionsTab';
