@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BrowserPlug Gesture Log Fixture</title>
+  <style>
+    body { font: 14px sans-serif; margin: 8px; }
+    #pad { width: 300px; height: 160px; background: #cde; touch-action: none; }
+    #card { width: 120px; height: 50px; background: #fdc; margin: 8px 0; }
+    #zone { width: 200px; height: 80px; background: #dfd; }
+    #log { white-space: pre; font: 12px monospace; }
+  </style>
+</head>
+<body>
+  <!-- Handlers that only write what they saw into #log, one line per event, so a test reads
+       the page's own account of a tap, a swipe, a pinch and a drag. -->
+  <div id="pad">pad</div>
+  <div id="card" draggable="true">card</div>
+  <div id="zone">zone</div>
+  <pre id="log"></pre>
+  <script>
+    var out = document.getElementById('log');
+    function note(text) { out.textContent += text + '\n'; }
+    var pad = document.getElementById('pad');
+    ['touchstart', 'touchmove', 'touchend', 'pointerdown', 'pointerup', 'click'].forEach(function (type) {
+      pad.addEventListener(type, function (e) {
+        note(type + (e.touches ? ' touches=' + e.touches.length : ''));
+      }, { passive: true });
+    });
+    document.getElementById('card').addEventListener('dragstart', function () { note('dragstart'); });
+    var zone = document.getElementById('zone');
+    zone.addEventListener('dragover', function (e) { e.preventDefault(); note('dragover'); });
+    zone.addEventListener('drop', function (e) { e.preventDefault(); note('drop'); });
+  </script>
+</body>
+</html>

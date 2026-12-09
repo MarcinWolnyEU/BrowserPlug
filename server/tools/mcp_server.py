@@ -13,7 +13,8 @@ the wire). This class wires the two together:
                (isError), never JSON-RPC errors: a handler that raises reaches the client
                as a code 0 error with the raw message and logs a traceback to the root
                logger, so nothing may escape the handler except cancellation.
-  initialize   serverInfo {"name": "BrowserPlug", "version": <BrowserPlug's version>},
+  initialize   serverInfo {"name": "BrowserPlug", "version": <BrowserPlug's version>,
+               "icons": server_icons.py's two PNGs},
                the instructions, and the capabilities MCP clients have always been sent
                (see HTTP_NOTIFICATIONS / STDIO_NOTIFICATIONS).
   the rest     empty prompt/resource lists, their not-found errors, logging/setLevel
@@ -43,6 +44,7 @@ from browserplug_shared.version import __version__ as BROWSERPLUG_VERSION
 from server.rpc import protocol_era
 from server.tools import list_changed
 from server.tools.argument_hints import refusal_hints, tool_item_fields, tool_parameters
+from server.tools.server_icons import server_icons
 from server.tools.tool_outcome import ToolOutcomePolicy
 from server.tools.tool_registry import (ToolArgumentError, ToolRegistry, ToolSpec, error_result,
                                         unexpected_error_text, unknown_tool_text)
@@ -142,7 +144,7 @@ class BrowserPlugMCPServer(Server):
             signature or list_changed.registry_signature(registry),
             connection_key=_CONNECTION_KEY)
         super().__init__(
-            name, version=version, instructions=instructions,
+            name, version=version, instructions=instructions, icons=server_icons(),
             lifespan=_connection_lifespan,
             on_list_tools=self._on_list_tools,
             on_call_tool=self._on_call_tool,

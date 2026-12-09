@@ -47,7 +47,11 @@ _TOGGLE_CONTROL_KINDS = ("native", "aria")
 # The step kinds whose effect an agent will want to verify. press/hover/scroll/
 # read_clipboard are excluded: a batch of those is usually navigation-of-the-eye,
 # not a state change, and hinting there is how a hint becomes wallpaper.
-_MUTATING_STEP_ACTIONS = ("click", "fill", "select", "check")
+# The gesture verbs (tap, drag, swipe, pinch) are in: each one is an attempt to make the page
+# react, like a click, and a gesture the page ignores is exactly when an agent probes again.
+# watch_hint stays silent once a step reports a node delta, and gestures measure one the way
+# a click does, so the hint appears only where the report did not already answer.
+_MUTATING_STEP_ACTIONS = ("click", "fill", "select", "check", "tap", "drag", "swipe", "pinch")
 
 # Fallback example when the results carry no usable selector. Deliberately
 # generic-looking so it reads as a shape to copy, not as a claim about this page.

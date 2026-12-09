@@ -117,6 +117,7 @@ async def test_initialize_answers_what_the_old_proxy_answered():
         version = client.protocol_version
     assert caps == STDIO_CAPABILITIES, "no `experimental`, prompts/resources listChanged false"
     assert (info.name, info.version) == ("BrowserPlug", BROWSERPLUG_VERSION)
+    assert [i.sizes for i in info.icons or []] == [["32x32"], ["48x48"]], "the same icons as the shared server"
     assert instructions == BACKEND_INSTRUCTIONS, "the proxy has none; the backend's are used"
     assert version == "2025-11-25"
 

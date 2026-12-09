@@ -50,7 +50,8 @@
     "selector",
     "format",
     "quality",
-    "settle_ms"
+    "settle_ms",
+    "viewports"
    ],
    "page_snapshot": [
     "tab_id",
@@ -209,7 +210,7 @@
        "items": {
         "properties": {
          "action": {
-          "description": "click, fill, select, check, press, hover, scroll or wait",
+          "description": "click, fill, select, check, press, hover, scroll, wait, tap, drag, swipe or pinch",
           "type": "string"
          },
          "continue_on_error": {
@@ -321,7 +322,7 @@
            }
           ],
           "default": null,
-          "description": "ms to settle after the step, default 600 for click, else 0"
+          "description": "ms to settle after the step, default 600 for click and tap, else 0"
          },
          "submit": {
           "anyOf": [
@@ -399,7 +400,7 @@
            }
           ],
           "default": null,
-          "description": "fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset"
+          "description": "fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset. drag, swipe: where to, a target or an offset such as +0,+200 (target is the start). pinch: scale factor, 2 spreads and 0.5 pinches in"
          },
          "watch": {
           "anyOf": [
@@ -635,6 +636,20 @@
        ],
        "default": null,
        "description": "default: active tab"
+      },
+      "viewports": {
+       "description": "shoot the page at several sizes into one image: 1 to 8 entries of WxH or a width, such as 375x812 or 1280; add @touch for touch capability. The reply names the viewport tab and each frame_id, which page_act accepts. Not with selector",
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         }
+        ]
+       },
+       "type": "array"
       }
      },
      "type": "object"
@@ -985,7 +1000,8 @@
     "selector",
     "format",
     "quality",
-    "settle_ms"
+    "settle_ms",
+    "viewports"
    ],
    "page_snapshot": [
     "tab_id",
@@ -1157,7 +1173,7 @@
        "items": {
         "properties": {
          "action": {
-          "description": "click, fill, select, check, press, hover, scroll or wait",
+          "description": "click, fill, select, check, press, hover, scroll, wait, tap, drag, swipe or pinch",
           "type": "string"
          },
          "continue_on_error": {
@@ -1269,7 +1285,7 @@
            }
           ],
           "default": null,
-          "description": "ms to settle after the step, default 600 for click, else 0"
+          "description": "ms to settle after the step, default 600 for click and tap, else 0"
          },
          "submit": {
           "anyOf": [
@@ -1347,7 +1363,7 @@
            }
           ],
           "default": null,
-          "description": "fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset"
+          "description": "fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset. drag, swipe: where to, a target or an offset such as +0,+200 (target is the start). pinch: scale factor, 2 spreads and 0.5 pinches in"
          },
          "watch": {
           "anyOf": [
@@ -1583,6 +1599,20 @@
        ],
        "default": null,
        "description": "default: active tab"
+      },
+      "viewports": {
+       "description": "shoot the page at several sizes into one image: 1 to 8 entries of WxH or a width, such as 375x812 or 1280; add @touch for touch capability. The reply names the viewport tab and each frame_id, which page_act accepts. Not with selector",
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         }
+        ]
+       },
+       "type": "array"
       }
      },
      "type": "object"
@@ -1946,7 +1976,8 @@
     "selector",
     "format",
     "quality",
-    "settle_ms"
+    "settle_ms",
+    "viewports"
    ],
    "page_snapshot": [
     "tab_id",
@@ -2105,7 +2136,7 @@
        "items": {
         "properties": {
          "action": {
-          "description": "click, fill, select, check, press, hover, scroll or wait",
+          "description": "click, fill, select, check, press, hover, scroll, wait, tap, drag, swipe or pinch",
           "type": "string"
          },
          "continue_on_error": {
@@ -2217,7 +2248,7 @@
            }
           ],
           "default": null,
-          "description": "ms to settle after the step, default 600 for click, else 0"
+          "description": "ms to settle after the step, default 600 for click and tap, else 0"
          },
          "submit": {
           "anyOf": [
@@ -2295,7 +2326,7 @@
            }
           ],
           "default": null,
-          "description": "fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset"
+          "description": "fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset. drag, swipe: where to, a target or an offset such as +0,+200 (target is the start). pinch: scale factor, 2 spreads and 0.5 pinches in"
          },
          "watch": {
           "anyOf": [
@@ -2546,6 +2577,20 @@
        ],
        "default": null,
        "description": "default: active tab"
+      },
+      "viewports": {
+       "description": "shoot the page at several sizes into one image: 1 to 8 entries of WxH or a width, such as 375x812 or 1280; add @touch for touch capability. The reply names the viewport tab and each frame_id, which page_act accepts. Not with selector",
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         }
+        ]
+       },
+       "type": "array"
       }
      },
      "type": "object"
@@ -2900,7 +2945,8 @@
     "selector",
     "format",
     "quality",
-    "settle_ms"
+    "settle_ms",
+    "viewports"
    ],
    "page_snapshot": [
     "tab_id",
@@ -3089,7 +3135,7 @@
        "items": {
         "properties": {
          "action": {
-          "description": "click, fill, select, check, press, hover, scroll or wait",
+          "description": "click, fill, select, check, press, hover, scroll, wait, tap, drag, swipe or pinch",
           "type": "string"
          },
          "continue_on_error": {
@@ -3201,7 +3247,7 @@
            }
           ],
           "default": null,
-          "description": "ms to settle after the step, default 600 for click, else 0"
+          "description": "ms to settle after the step, default 600 for click and tap, else 0"
          },
          "submit": {
           "anyOf": [
@@ -3279,7 +3325,7 @@
            }
           ],
           "default": null,
-          "description": "fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset"
+          "description": "fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset. drag, swipe: where to, a target or an offset such as +0,+200 (target is the start). pinch: scale factor, 2 spreads and 0.5 pinches in"
          },
          "watch": {
           "anyOf": [
@@ -3515,6 +3561,20 @@
        ],
        "default": null,
        "description": "default: active tab"
+      },
+      "viewports": {
+       "description": "shoot the page at several sizes into one image: 1 to 8 entries of WxH or a width, such as 375x812 or 1280; add @touch for touch capability. The reply names the viewport tab and each frame_id, which page_act accepts. Not with selector",
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         }
+        ]
+       },
+       "type": "array"
       }
      },
      "type": "object"

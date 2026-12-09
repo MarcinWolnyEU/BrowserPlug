@@ -153,6 +153,7 @@ class _QuietHTTPHandler(http.server.SimpleHTTPRequestHandler):
           /captcha-wall   -> 302 to a captcha interstitial that returns HTTP 200
           /not-found-page -> 404 carrying a full, normal-looking HTML body
           /set-cookies    -> sets two ordinary cookies and one HttpOnly cookie
+          /xfo-deny.html  -> 200 with X-Frame-Options: DENY (a page no frame may show)
         """
         path = urlparse(self.path).path
         if path == "/redirect-chain":
@@ -186,6 +187,12 @@ class _QuietHTTPHandler(http.server.SimpleHTTPRequestHandler):
             return self._send_html(404, "<!doctype html><meta charset=utf-8><title>Not Found</title>"
                                         "<h1>Not Found</h1><p>The page you asked for is gone, but "
                                         "this body renders perfectly well.</p>")
+        if path == "/xfo-deny.html":
+            # A page that forbids being shown in a frame, for the multi-size screenshot: its
+            # frames are refused by the server and the reply has to say which header did it.
+            return self._send_html(200, "<!doctype html><meta charset=utf-8><title>no frames</title>"
+                                        "<h1>This page refuses to be framed</h1>",
+                                   extra_headers=[("X-Frame-Options", "DENY")])
         if path == "/set-cookies":
             return self._send_html(
                 200,

@@ -35,6 +35,8 @@ files = [
   "body-censor.js",
   "censor-panel.js",
   "closed-roots.js",
+  "viewports.js",
+  "viewports-touch.js",
   "token-trust.js",
   "ws-crypto.js",
   "vendor/mlkem.js",
@@ -93,11 +95,13 @@ globs = ["_locales/**/*.json", "icons/app/*.png", "icons/toolbar/*/*/*.png"]
 # ---------------------------------------------------------------------------------------
 [action_strings]
 # Minimum action strings each background.js must yield (guards a regex that matches nothing).
-# 29 is the current exact count and the floor. The case regex reads camelCase verbs too.
+# 32 is the current exact count and the floor (the two viewports.* actions came in with
+# multi-size screenshots, test.set_keep_viewport_tab with their integration tests). The case
+# regex reads camelCase verbs too.
 # Recompute this number when actions move; never lower it to paper over a parse failure.
-floor = 29
+floor = 32
 # Case labels present in only ONE tree, each with a reason below. Empty today: the two
-# trees expose the identical 29 actions (incl. the 5 test.* helpers).
+# trees expose the identical 32 actions (incl. the 6 test.* helpers).
 exempt = []
 [action_strings.reasons]
 # "area.verb" = "why this action exists in only one engine"
@@ -120,12 +124,12 @@ floor = 24
 # ---------------------------------------------------------------------------------------
 [automation_methods]
 # Exact current count of the invokeMethod switch (snapshot/click/fill/select/check/press/
-# hover/scroll/wait_for/wait_check/page_state/inspect/rect = 13). Floor guards a vacuous
+# hover/scroll/tap/drag/swipe/pinch/wait_for/wait_check/page_state/inspect/rect = 17). Floor guards a vacuous
 # parse; the set-equality check across trees is the primary guard. It was 14 until the
 # 2026-08-03 removal of read_clipboard. NOTE the switch now lives in invokeMethod, declared
 # BETWEEN parity_lib's _INVOKE_START ("self.invoke = async function") and _INVOKE_END
 # ("window.__browserplugAuto = self;") — move it outside that window and this parses 0 methods.
-floor = 13
+floor = 17
 
 # ---------------------------------------------------------------------------------------
 # Invariant D — disposition of every JS test. Exhaustive in BOTH directions:
@@ -136,6 +140,7 @@ floor = 13
 [js_tests.gecko]
 "automation.test.mjs"               = { scope = "shared" }
 "records.test.mjs"                  = { scope = "shared", note = "page_snapshot mode=\"records\": repeated-card detection + per-card field scoping + variant ambiguity. Slices nothing — it drives the SHARED automation.js under jsdom, so one run covers both trees." }
+"gestures.test.mjs"                = { scope = "shared", note = "page_act tap, drag (with HTML5 drag and drop), swipe and pinch in the SHARED automation.js: event order per verb, a cancelled touchend or touchstart suppressing the click, a drop only after a cancelled dragover, pinch distances, offset and scale parsing with their error texts, and the touch events as plain Events (jsdom has no Touch, the Firefox desktop case) against stubbed Touch and TouchEvent constructors. Drives the shared file under jsdom, so one run covers both trees." }
 "click-state.test.mjs"              = { scope = "shared", note = "click state confirmation (control checked-before/after, dangling label[for], collapsed ancestor). Drives the SHARED automation.js under jsdom, so one run covers both trees." }
 "perception-extras.test.mjs"        = { scope = "shared" }
 "kilocode-view.test.mjs"            = { scope = "shared" }
@@ -152,7 +157,10 @@ floor = 13
 "options.test.mjs"                  = { scope = "shared" }
 "body-censor.test.mjs"              = { scope = "shared", note = "the SHARED body-censor.js behind Options > General > Captured bodies: key masking per body shape (JSON walk, form, multipart, text fallback), the custom-pattern rules, the backtracking heuristic and the result marker. Drives the shared file directly, so one run covers both trees." }
 "closed-roots.test.mjs"             = { scope = "shared", note = "the SHARED closed-roots.js behind Options > Advanced > Closed shadow roots: off unless a real true is stored, the background reader (one read, kept, replaced by storage.onChanged, a failed read is off and not cached) and the options card (load, save, a failed save, Reset to defaults). Drives the shared file directly, so one run covers both trees." }
+"viewports-glue.test.mjs"           = { scope = "twin", note = "the glue of multi-size screenshots, sliced out of each background.js on the viewports block: the harness registry, viewports.prepare (open or reuse the tab, build the shell, probe the frames, touch registered before the frames load and verified), viewports.capture (gecko: one captureTab region per segment; chromium: frames packed into passes and shot with captureVisibleTab, the tab put back), the mirroring of page_act, the window and screenshot viewport, and the router lines. Twin because the glue is in background.js, a platform twin, and the capture differs by engine. Deleting the viewportMirrorAct call from content.act, the touch registration, the onRemoved listener or the router case turns it red while viewports.test.mjs stays green." }
 "closed-roots-glue.test.mjs"        = { scope = "twin", note = "the glue between that switch and the toolkit, sliced out of each background.js: the reader built over storage.local and runAutomation handing its answer to automation.js as invoke's third argument (gecko in the code string, chromium as a func arg). Twin because the glue is in background.js, a platform twin. Deleting the readClosedRoots() call turns it red while closed-roots.test.mjs stays green." }
+"viewports.test.mjs"                = { scope = "shared", note = "the SHARED viewports.js behind page_screenshot(viewports=[...]) and Options > Advanced > Multi-size screenshots: the keep-the-viewport-tab setting (default true, only a real false turns it off, the background reader, the options card, Reset to defaults), the request and URL checks, the failure wording, the packing of Chromium's capture passes, the composition of the one image, and every function injected into the harness tab, run against jsdom and stand-in frames and shown to be self-contained by running their source text with only the page's globals. Drives the shared file directly, so one run covers both trees." }
+"viewports-touch.test.mjs"          = { scope = "shared", note = "the SHARED viewports-touch.js content script that fakes touch in an @touch frame: inert without the marker, then maxTouchPoints, the ontouch* handler attributes, Touch and TouchEvent (flagged __browserplugFake), matchMedia pointer and hover queries, the page's window.name kept apart from the marker. Run twice over, as Chromium's main-world script and as Gecko's extension-world script behind wrappedJSObject and exportFunction. Drives the shared file, so one run covers both trees." }
 "censor-glue.test.mjs"              = { scope = "twin", note = "the glue between requests(get) and the shared body-censor.js: censorRequestBodies() and its call in handleRequestsAction, sliced out of its own tree's background.js on the request-monitoring anchors. Twin rather than shared because the glue is in background.js, a platform twin, and the two trees capture bodies by different mechanisms (StreamFilter vs the page fetch/XHR wrapper). Deleting the call turns it red while body-censor.test.mjs stays green." }
 "options-map.test.mjs"              = { scope = "shared" }
 "options-default-browser.test.mjs"  = { scope = "shared" }
@@ -202,6 +210,7 @@ floor = 13
 "requests-capture.test.mjs" = { scope = "twin", of = "requests-capture.test.mjs" }
 "censor-glue.test.mjs"      = { scope = "twin", of = "censor-glue.test.mjs" }
 "closed-roots-glue.test.mjs" = { scope = "twin", of = "closed-roots-glue.test.mjs" }
+"viewports-glue.test.mjs"   = { scope = "twin", of = "viewports-glue.test.mjs" }
 "acttimeout.test.mjs"       = { scope = "twin", of = "acttimeout.test.mjs" }
 "fileaccess.test.mjs"       = { scope = "twin", of = "fileaccess.test.mjs" }
 "fileurl.test.mjs"          = { scope = "twin", of = "fileurl.test.mjs" }
@@ -230,6 +239,7 @@ floor = 13
 "requests-capture.test.mjs" = "requests-capture.test.mjs"
 "censor-glue.test.mjs"      = "censor-glue.test.mjs"
 "closed-roots-glue.test.mjs" = "closed-roots-glue.test.mjs"
+"viewports-glue.test.mjs"   = "viewports-glue.test.mjs"
 "acttimeout.test.mjs"       = "acttimeout.test.mjs"
 "fileaccess.test.mjs"       = "fileaccess.test.mjs"
 "fileurl.test.mjs"          = "fileurl.test.mjs"

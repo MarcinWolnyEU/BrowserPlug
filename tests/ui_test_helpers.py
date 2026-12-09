@@ -38,6 +38,10 @@ class UiTestHelpers:
         """Switch the reading of closed shadow roots, as Options > Advanced does (storage.local)."""
         return await self._call("closed_roots", "test.set_closed_roots", {"enabled": enabled}, timeout)
 
+    async def set_keep_viewport_tab(self, keep: bool, timeout: float = 30.0) -> Dict[str, Any]:
+        """Switch "keep the viewport tab open after a multi-size screenshot", as Options does (storage.sync)."""
+        return await self._call("keep_viewport_tab", "test.set_keep_viewport_tab", {"keep": keep}, timeout)
+
     async def get_storage_values(self, timeout: float = 30.0) -> Dict[str, Any]:
         """The raw storage.sync values."""
         return await self._call("storage", "test.get_storage_values", {}, timeout)

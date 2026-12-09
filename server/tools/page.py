@@ -24,7 +24,7 @@ from server.tools.response_hints import (FRAMES_LEAD_EMPTY_READ, FRAMES_LEAD_NO_
 
 from server.tools.tool_outcome import degrade, fail, invalid
 
-from server.tools.act import ActStep, format_act_result, plan_act, resolve_navigated_steps
+from server.tools.act import ActStep, format_act_result, resolve_navigated_steps
 from server.tools.challenge import challenge_note
 from server.tools.validation import act_steps_error, enum_value, read_window
 from server.tools.browser_calls import BrowserCalls
@@ -32,6 +32,10 @@ from server.tools.formatting import (content_changed_note, empty_read_diagnosis,
                                      clean_strings, fmt_records, one_line, page_state_warning,
                                      screenshot_warning, thin_read_note, unpainted_capture_cause)
 from server.tools.predefined_script import run_predefined_script
+from server.tools.viewport_reply import format_mirrored
+from server.tools.viewport_shot import (error_details, harness_note, harness_of, request_act,
+                                        screenshot_viewports)
+from server.tools.viewport_spec import parse_viewports, selector_conflict
 
 
 # Appended to page_eval's description ONLY when $BROWSERPLUG_EXT_SCRIPTS is set server-side;
@@ -237,7 +241,7 @@ def make_page_read_tool(calls: BrowserCalls, navigate_fn: Callable[..., Any]
         if thin:
             degrade("thin_extraction", tool="page_read", returned=len(content),
                     body_chars=(r.get("docMetrics") or {}).get("bodyChars"))
-        return out + thin + "\n\n" + content
+        return out + thin + "\n\n" + content + harness_note(calls, tab_id, frame_id, "page_read")
 
     return page_read
 
@@ -433,7 +437,7 @@ def make_page_snapshot_tool(calls: BrowserCalls) -> Callable[..., Any]:
                         lines.append(wall)
         except Exception:
             pass
-        return "\n".join(lines)
+        return "\n".join(lines) + harness_note(calls, tab_id, frame_id, "page_snapshot")
 
     return page_snapshot
 
@@ -452,16 +456,28 @@ def make_page_act_tool(calls: BrowserCalls) -> Callable[..., Any]:
             tab_id: default: active tab
             frame_id: act inside this iframe
         """
-        verr = act_steps_error(steps)
+        verr = act_steps_error(steps, tab_id)
         if verr:
             return invalid(verr)
-        step_dicts, act_timeout, data = plan_act(steps, tab_id, frame_id)
-        response = await calls.request("content.act", data, timeout=act_timeout)
+        # On a viewport harness tab, steps without a frame_id run in every frame in turn.
+        refusal, response, step_dicts, harness = await request_act(calls, steps, tab_id, frame_id)
+        if refusal is not None:
+            return refusal
         err = calls.error_of(response)
         if err:
             if "timed out" in err.lower():
                 err += await calls.tab_state_after_timeout(tab_id)
             return fail(f"Error executing steps: {err}{frame_id_hint(err, tab_id, frame_id)}")
+        mirrored = response["data"].get("mirrored")
+        if isinstance(mirrored, list):
+            skipped = response["data"].get("skipped")
+            out, all_ok, completed, total_steps = format_mirrored(
+                mirrored, step_dicts, skipped if isinstance(skipped, list) else (), harness)
+            if not all_ok and completed == 0:
+                return fail(out, code="PAGE_ERROR", tool="page_act")
+            if not all_ok or completed < total_steps:
+                degrade("partial_steps", tool="page_act", completed=completed, total=total_steps)
+            return out
         r = resolve_navigated_steps(response["data"])
         out, completed, total_steps = format_act_result(r, step_dicts)
         # A target that matched nothing in the top document may live in an iframe, and
@@ -573,6 +589,7 @@ def make_page_eval_tool(calls: BrowserCalls) -> Callable[..., Any]:
         result = rdata.get("result")
         url = rdata.get("url", "unknown URL")
         note = eval_result_note(rdata, code, world, result)
+        note += harness_note(calls, tab_id, frame_id, "page_eval")
         if result is None:
             return f"Script executed ({url}); no return value{note}"
         rendered = result if isinstance(result, str) else json.dumps(result, indent=2, default=str)
@@ -590,6 +607,14 @@ def screenshot_summary(rdata: Dict[str, Any], *, method: str, captured_format: s
     ]
     if tab_id is not None:
         summary_bits.append(f"tab {tab_id}")
+    # The layout viewport the capture measured: how wide the page believed the screen was.
+    # Absent on a page the extension could not measure.
+    vp = rdata.get("viewport")
+    if isinstance(vp, dict) and vp.get("w") and vp.get("h"):
+        measured = f"viewport {vp['w']}x{vp['h']}"
+        if isinstance(vp.get("dpr"), (int, float)) and vp["dpr"] > 0:
+            measured += f" @{vp['dpr']:g}x"
+        summary_bits.append(measured)
     if rdata.get("pages") and rdata["pages"] > 1:
         summary_bits.append(f"{rdata['pages']} stitched pages")
     if rdata.get("truncated"):
@@ -670,6 +695,7 @@ def make_page_screenshot_tool(calls: BrowserCalls) -> Callable[..., Any]:
         format: str = "png",
         quality: int = 90,
         settle_ms: Optional[int] = None,
+        viewports: Optional[List[Union[str, int]]] = None,
     ) -> Union[CallToolResult, str]:
         """Capture a tab as an inline image with a short text summary. Firefox captures background tabs without taking focus, except a page left with no layout (0x0) by a minimized or background window; Chromium briefly activates the tab. Each shot first waits briefly for web fonts, image decode and a quiet animation frame
 
@@ -680,7 +706,25 @@ def make_page_screenshot_tool(calls: BrowserCalls) -> Callable[..., Any]:
             format: png or jpeg
             quality: JPEG quality, 1 to 100
             settle_ms: cap in ms on the pre-shot wait, default about 1200; 0 skips it
+            viewports: shoot the page at several sizes into one image: 1 to 8 entries of WxH or a width, such as 375x812 or 1280; add @touch for touch capability. The reply names the viewport tab and each frame_id, which page_act accepts. Not with selector
         """
+        if viewports is not None:
+            sizes, verr = parse_viewports(viewports, tab_id)
+            if selector:
+                return invalid(selector_conflict(tab_id))
+            if verr:
+                return invalid(verr)
+            return await screenshot_viewports(
+                calls, tab_id=tab_id, viewports=sizes, full_page=full_page,
+                image_format=format, quality=quality, settle_ms=settle_ms)
+        # A harness tab seen earlier: reshoot its frames instead of the shell around them.
+        # The extension may say it is not one (the server's copy was stale): shoot it as a tab.
+        if not selector and harness_of(calls, tab_id) is not None:
+            shot = await screenshot_viewports(
+                calls, tab_id=tab_id, viewports=None, full_page=full_page,
+                image_format=format, quality=quality, settle_ms=settle_ms, fall_through=True)
+            if shot is not None:
+                return shot
         data: Dict[str, Any] = {"format": format, "quality": quality, "fullPage": full_page}
         if tab_id is not None:
             data["tabId"] = tab_id
@@ -691,10 +735,22 @@ def make_page_screenshot_tool(calls: BrowserCalls) -> Callable[..., Any]:
         response = await calls.request("tabs.screenshot", data, timeout=60.0)
         err = calls.error_of(response)
         if err:
+            # A harness tab the server has not seen: the extension says so on the failure too
+            # (`data.details.harness`), and the frames can still be shot.
+            if not selector and error_details(response).get("harness") is True:
+                return await screenshot_viewports(
+                    calls, tab_id=tab_id, viewports=None, full_page=full_page,
+                    image_format=format, quality=quality, settle_ms=settle_ms)
             cause = await capture_failure_cause(calls, tab_id, err)
             return fail(f"Error capturing screenshot: {err}{cause}")
 
         rdata = response["data"]
+        # Optional: an extension that knows the tab is a viewport harness may say so, without
+        # a picture, for a harness this server has not seen (WIRE_NOTES.md).
+        if rdata.get("harness") is True and not selector:
+            return await screenshot_viewports(
+                calls, tab_id=tab_id, viewports=None, full_page=full_page,
+                image_format=format, quality=quality, settle_ms=settle_ms)
         data_url = rdata.get("dataUrl", "")
         captured_format = rdata.get("format", format)
         method = rdata.get("method", "captureVisibleTab")

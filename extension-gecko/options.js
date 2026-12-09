@@ -142,6 +142,9 @@ document.addEventListener('DOMContentLoaded', async function() {
     // Closed shadow roots (Advanced): closed-roots.js owns the switch, in storage.local.
     if (globalThis.BrowserplugClosedRoots) globalThis.BrowserplugClosedRoots.init({ showStatus });
 
+    // Multi-size screenshots (Advanced): viewports.js owns the keep-the-viewport-tab switch.
+    if (globalThis.BrowserplugViewports) globalThis.BrowserplugViewports.init({ showStatus });
+
     // UI surface selector (auto-save; the background applies it live)
     document.querySelectorAll('input[name="uiSurface"]').forEach((el) => {
         el.addEventListener('change', onUiSurfaceChange);
@@ -1005,6 +1008,7 @@ async function loadSettings() {
         document.getElementById('kiloClarifyNames').checked = result.kiloClarifyNames;
         if (globalThis.BrowserplugCensorPanel) await globalThis.BrowserplugCensorPanel.load();
         if (globalThis.BrowserplugClosedRoots) await globalThis.BrowserplugClosedRoots.load();
+        if (globalThis.BrowserplugViewports) await globalThis.BrowserplugViewports.load();
         document.getElementById('wanCheckTemplate').value = result.wanCheckTemplate;
         // The stored override (or ''), so a Reset actually empties the field. Live
         // detection is detectPublicAddress()'s job and runs after this bulk fill.
@@ -1946,6 +1950,7 @@ async function resetToDefaults() {
         await browser.storage.sync.clear();
         if (globalThis.BrowserplugCensorPanel) await globalThis.BrowserplugCensorPanel.reset();
         if (globalThis.BrowserplugClosedRoots) await globalThis.BrowserplugClosedRoots.reset();
+        if (globalThis.BrowserplugViewports) await globalThis.BrowserplugViewports.reset();
 
         // Re-apply defaults to the running background session (reconnect with the
         // default host/port) without re-persisting them. The uiSurface reverts via

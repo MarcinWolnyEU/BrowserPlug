@@ -34,7 +34,8 @@ With BrowserPlug connected, an MCP client can work in your browser:
 - **Form filling**: fill and submit a form in one call, with each step's effect reported
 - **Data extraction**: turn a product grid or search results into rows of title, link and price
 - **Network inspection**: list a tab's recent requests, or start a capture for headers and bodies
-- **Screenshots**: capture the viewport, one element or the full page
+- **Screenshots**: capture the viewport, one element or the full page, or one page at several screen sizes in a single image
+- **Touch gestures**: tap, swipe, drag and pinch, sent as events to the page's scripts
 - **JavaScript**: run code in the page, or a script from your own folder
 - **Several agents and browsers**: share one server, connect several browsers, pick one per agent
 - **Remote browsers**: connect a browser on another machine, Firefox for Android included
@@ -85,7 +86,7 @@ which says it was never sent and is safe to retry.
 
 | MCP | Tools count | `tools/list` tokens | Tokens on loading wikipedia | Minimal wait time | Browser per-client | Browser mode | RAM usage, 1 client | RAM usage, 5 clients |
 |---|---|---|---|---|---|---|---|---|
-| BrowserPlug | 9 | 7,069 | 8,674 (`read="markdown"`) | 280 ms default, 125 ms with `wait="dom"`, 21 ms with `wait="load"` | No | Headed (your own browser) | 123 MiB | 198 MiB |
+| BrowserPlug | 9 | 7,276 | 8,674 (`read="markdown"`) | 280 ms default, 125 ms with `wait="dom"`, 21 ms with `wait="load"` | No | Headed (your own browser) | 123 MiB | 198 MiB |
 | [Playwright MCP](https://github.com/microsoft/playwright-mcp) | 25 | 6,796 | 56,424 (`browser_snapshot`) | 43 ms | Default yes | Default headed | 103 MiB | 518 MiB |
 | [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) | 30 | 9,931 | 69,418 (`take_snapshot`) | 134 ms | Default yes | Default headed | 120 MiB | 602 MiB |
 | [Selenium MCP](https://github.com/angiejones/mcp-selenium) | 18 | 3,907 | 7,456 (`get_element_text` on `body`, text only) | 32 ms | Always yes | Default headed | 79 MiB | 397 MiB |
@@ -207,6 +208,7 @@ fails, run `server/preflight.py` with the venv's Python; each failed check names
 - [MCP clients](docs/mcp-clients.md): where each client keeps its config
 - [Browsers](docs/browsers.md): versions, engine differences, remote browsers
 - [The extension](docs/extension.md): popup, options, usage panels
+- [Screen sizes and gestures](docs/viewports.md): several viewports in one screenshot, touch frames, tap, swipe, drag and pinch
 - [Proxy routing and Tor](docs/proxy-and-tor.md), [custom scripts](docs/predefined-scripts.md),
   [Firefox for Android](docs/firefox-android.md), [privacy](PRIVACY.md)
 

@@ -10,7 +10,8 @@ tests/unit/test_proxy_front.py and test_proxy_e2e.py pin them):
       empty (the watcher takes its baseline from the first /health it reads, so a server
       that appears later is never announced). The probe's InitializeResult supplies the
       instructions, which the proxy has none of its own.
-      serverInfo {"name": "BrowserPlug", "version": <BrowserPlug's version>}; capabilities
+      serverInfo {"name": "BrowserPlug", "version": <BrowserPlug's version>, "icons":
+      the same two as the shared server's, server_icons.py}; capabilities
       logging {}, prompts and resources listChanged false, tools listChanged true. On a
       2026-07-28 connection the SDK derives every listChanged flag and resources.subscribe
       from subscriptions/listen being served, so all of them read true there.
@@ -64,6 +65,7 @@ from server.proxy import policy, side_channel
 from server.proxy.backend import (Backend, BackendUnreachable, forwardable_request_meta,
                                   forwardable_result_meta)
 from server.rpc import protocol_era
+from server.tools.server_icons import server_icons
 from server.tools.tool_registry import error_result, unexpected_error_text, unknown_tool_text
 from server.tools.tool_renames import renamed_tool_message
 
@@ -120,7 +122,7 @@ class ProxyServer(Server):
         bus = InMemorySubscriptionBus()
         listen = ListenHandler(bus)
         super().__init__(
-            SERVER_NAME, version=BROWSERPLUG_VERSION,
+            SERVER_NAME, version=BROWSERPLUG_VERSION, icons=server_icons(),
             on_list_tools=self._on_list_tools,
             on_call_tool=self._on_call_tool,
             on_list_resources=self._on_list_resources,

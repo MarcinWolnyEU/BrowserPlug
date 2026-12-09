@@ -2320,6 +2320,34 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Multi-size screenshots -->
+                <div class="card">
+                    <div class="card-head">
+                        <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="2" y="5" width="13" height="10" rx="1.5"/><rect x="17" y="9" width="5" height="10" rx="1.2"/><line x1="6" y1="19" x2="11" y2="19"/>
+                        </svg>
+                        <h2>Multi-size screenshots</h2>
+                    </div>
+                    <p class="card-desc">
+                        When an agent asks for a page at several viewport sizes, BrowserPlug opens one
+                        extra tab on the page's site and loads the page once per size in frames inside it.
+                        Your own tab is not touched.
+                    </p>
+
+                    <div class="field">
+                        <label class="checkbox-label" for="keepViewportTab">
+                            <input type="checkbox" id="keepViewportTab">
+                            Keep the viewport tab open after a multi-size screenshot (so page_act can use it)
+                        </label>
+                        <div class="help-text">
+                            With this on, the agent can click, fill and read inside each size afterwards
+                            and take a new picture of all of them. Turn it off to close that tab as soon as
+                            the picture is taken. On by default. It follows your browser account and is
+                            synced like the other settings.
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <!-- ---------------------- Health ---------------------- -->
@@ -2452,6 +2480,7 @@
     <script src="body-censor.js"></script>
     <script src="censor-panel.js"></script>
     <script src="closed-roots.js"></script>
+    <script src="viewports.js"></script>
     <script src="options.js"></script>
     <script src="wan-diagnosis.js"></script>
 </body>

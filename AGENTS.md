@@ -43,6 +43,7 @@ The dev docs (a bare `name.md` in this file means `.tmp/dev-docs/name.md`):
 | `multi-browser.md` | registry, routing, default browser, routing-change notice, `browsers` tool, fork identification |
 | `connection-diagnostics.md` | why a browser dropped: departure log line, journal, cached hello |
 | `tool-surface.md` | tools and wire, dispatch, validation, response hints, failures, admission and retry, per-tool behaviour |
+| `viewports.md` | multi-viewport harness: shell, frame ids, capture and slicing per engine, `@touch`, mirroring, lifecycle (token, holder, queue, cap), keep setting |
 | `tool-economy.md` | description token budget: measuring, the Qwen 3.5 9B floor, where a fix goes, the tool eval harness, validation texts |
 | `gecko-platform.md` | Firefox (MV2): injection, capture, body capture, net errors, focus, `file://` |
 | `chromium-port.md` | Chromium (MV3) mechanics, test harness |

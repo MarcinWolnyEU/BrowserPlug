@@ -12,6 +12,8 @@ which is why these checks live in code and not in Literal/Field types.
 
 from typing import Any, Iterable, Optional, Tuple
 
+from server.tools.gesture_steps import gesture_step_error
+
 # The extension caps every settle and wait budget at this (background.js:
 # Math.min(x || default, 120000)). Clamping here keeps the server deadline derived from
 # the same number the extension will actually use.
@@ -69,8 +71,10 @@ def request_limit(limit: Any) -> Tuple[Optional[int], Optional[str]]:
     return min(int(limit), MAX_REQUEST_LIMIT), None
 
 
-def act_steps_error(steps: Any) -> Optional[str]:
+def act_steps_error(steps: Any, tab_id: Optional[int] = None) -> Optional[str]:
     """Error text for a page_act step list that cannot run, else None.
+
+    `tab_id` is the call's own, for the example a refused gesture step ends with.
 
     Checks the numeric fields the server derives its deadline from; a negative wait would
     otherwise give the server a negative timeout after the earlier clicks were already sent.
@@ -88,4 +92,8 @@ def act_steps_error(steps: Any) -> Optional[str]:
             err = non_negative(st, f"step {i} settle_ms")
             if err:
                 return err
+        # A gesture with no target or no destination would fail after the steps before it ran.
+        err = gesture_step_error(i, get("action"), get("target"), get("value"), tab_id)
+        if err:
+            return err
     return None

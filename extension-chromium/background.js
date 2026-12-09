@@ -12,7 +12,7 @@
  * mechanisms (injection, screenshots, body capture, clipboard, proxy) are adapted per
  * the chromium design doc.
  */
-importScripts('shim.js', 'config.js', 'toolbar-icon.js', 'version-skew.js', 'scheme-probe.js', 'connection-journal.js', 'vendor/mlkem.js', 'ws-crypto.js', 'body-censor.js', 'closed-roots.js', 'token-trust.js', 'vendor/period-history.js', 'vendor/anthropic-data.js', 'vendor/openai-data.js', 'vendor/copilot-data.js', 'vendor/mistral-data.js', 'vendor/kilocode-modelnames-data.js', 'vendor/usage-sampler.js');
+importScripts('shim.js', 'config.js', 'toolbar-icon.js', 'version-skew.js', 'scheme-probe.js', 'connection-journal.js', 'vendor/mlkem.js', 'ws-crypto.js', 'body-censor.js', 'closed-roots.js', 'viewports.js', 'token-trust.js', 'vendor/period-history.js', 'vendor/anthropic-data.js', 'vendor/openai-data.js', 'vendor/copilot-data.js', 'vendor/mistral-data.js', 'vendor/kilocode-modelnames-data.js', 'vendor/usage-sampler.js');
 
 // SINGLE CONNECTION CONSTRAINT: Only one WebSocket connection to MCP server allowed
 let websocket = null;
@@ -1365,6 +1365,9 @@ async function handleMessage(message) {
     case 'console':
       await handleConsoleAction(id, action, data);
       break;
+    case 'viewports':
+      await handleViewportsAction(id, action, data);
+      break;
     case 'test':
       await handleTestAction(id, action, data);
       break;
@@ -2129,6 +2132,7 @@ async function resolveTabId(data, opts = {}) {
       throw err;
     }
   }
+  if (typeof viewportTouched === 'function') viewportTouched(tabId);   // a harness in use is not the one to close
   return tabId;
 }
 
@@ -2687,7 +2691,29 @@ async function captureVisiblePaced(windowId, opts) {
   const wait = _lastVisibleCaptureAt + MIN_GAP - Date.now();
   if (wait > 0) await new Promise(r => setTimeout(r, wait));
   _lastVisibleCaptureAt = Date.now();
-  return browser.tabs.captureVisibleTab(windowId, opts);
+  try {
+    return await browser.tabs.captureVisibleTab(windowId, opts);
+  } catch (e) {
+    throw await explainReadbackFailure(windowId, e);
+  }
+}
+
+// A window covered by another app is not painted: Chrome reports the tab's visibilityState as
+// "hidden" and captureVisibleTab fails with the bare "image readback failed", even for the active
+// tab. Every capture goes through captureVisiblePaced, so this is the one place that says why.
+// An error of another kind, or a tab that is visible or cannot be read, comes back unchanged.
+async function explainReadbackFailure(windowId, error) {
+  if (!error || !/image readback failed/i.test(String(error.message || error))) return error;
+  try {
+    const [tab] = await browser.tabs.query({ active: true, windowId });
+    const res = tab ? await browser.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.visibilityState }) : null;
+    if (res && res[0] && res[0].result === 'hidden') {
+      const err = new Error('the browser window is covered or not painted (visibilityState hidden); bring it to the front and retry');
+      err.code = 'WINDOW_NOT_PAINTED';
+      return err;
+    }
+  } catch (e) { /* cannot read the tab: the original error stands */ }
+  return error;
 }
 
 // Ensure a tab is the ACTIVE tab of its window (recording the previously-active tab
@@ -2783,6 +2809,7 @@ async function captureRegion(tabId, clip, format, quality, settleMs) {
       func: () => ({
         sh: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0),
         cw: document.documentElement.clientWidth, ch: document.documentElement.clientHeight,
+        iw: window.innerWidth, ih: window.innerHeight,
         dpr: window.devicePixelRatio || 1, sx: window.scrollX, sy: window.scrollY
       })
     });
@@ -2883,7 +2910,8 @@ async function captureRegion(tabId, clip, format, quality, settleMs) {
     const blob = await canvas.convertToBlob({ type: mime, quality: format === 'jpeg' ? quality / 100 : undefined });
     const stitched = await blobToDataURL(blob);
     const out = { dataUrl: stitched, format, quality, tabId, windowId,
-      method: clip ? 'element' : 'fullPage', pages: pages, truncated: truncated };
+      method: clip ? 'element' : 'fullPage', pages: pages, truncated: truncated,
+      viewport: { w: metrics.iw || metrics.cw, h: metrics.ih || metrics.ch, dpr: dpr } };
     if (couldNotSettle) out.settleWarning = 'capture may not have fully settled (lazy media/animation still in progress)';
     if (clippedWidth) out.clippedWidth = true;
     return out;
@@ -3088,6 +3116,12 @@ async function handleTabsAction(id, action, data) {
       case 'tabs.screenshot':
         try {
           await resolveTabId(data); // resolve active tab when omitted + stale-tab enrichment
+          // A viewport tab of ours is not photographed as a page: the server shoots its frames and only
+          // needs to hear that this is one. With a selector the shell itself is wanted.
+          if (VPORTS && !data.selector && await viewportIsHarness(data.tabId)) {
+            sendResponse(id, action, { harness: true });
+            break;
+          }
           const shot = await captureScreenshot(data);
           // Paint-state probe: a tab in an unfocused/minimized window is not laid out
           // and captures blank; say so. Never OVERWRITE a warning already attached.
@@ -3100,10 +3134,16 @@ async function handleTabsAction(id, action, data) {
                   var w = r ? Math.round(r.width) : 0, h = r ? Math.round(r.height) : 0;
                   var hid = false;
                   try { hid = b && getComputedStyle(b).display === 'none'; } catch (e) {}
-                  return { painted: (w > 0 && h > 0 && !hid), hiddenByCss: !!hid, focused: document.hasFocus() };
+                  return { painted: (w > 0 && h > 0 && !hid), hiddenByCss: !!hid, focused: document.hasFocus(),
+                           vw: window.innerWidth, vh: window.innerHeight, dpr: window.devicePixelRatio || 1 };
                 }
               });
               const state = stateRes && stateRes[0] && stateRes[0].result;
+              // The viewport the picture was taken at (what a media query sees), unless the
+              // capture path measured it already; a page that is not laid out has none.
+              if (state && !shot.viewport && state.vw > 0 && state.vh > 0) {
+                shot.viewport = { w: state.vw, h: state.vh, dpr: state.dpr };
+              }
               if (state && !state.painted) {
                 shot.pageWarning = state.hiddenByCss
                   ? 'Page content is hidden by CSS (display:none on body); the screenshot may be blank, but the DOM is intact.'
@@ -4340,7 +4380,8 @@ async function runActStepWithDeadline(tabId, run, budgetMs, t0, ctx) {
 // green, so it needs to be sliceable and unit-testable in its own right.
 const ACT_METHOD_BY_KIND = {
   click: 'click', fill: 'fill', type: 'fill', select: 'select', check: 'fill',
-  press: 'press', hover: 'hover', scroll: 'scroll'
+  press: 'press', hover: 'hover', scroll: 'scroll',
+  tap: 'tap', drag: 'drag', swipe: 'swipe', pinch: 'pinch'
 };
 
 // "OK: 1/1 steps completed" answers "did the mechanism run", which is never the
@@ -4522,13 +4563,13 @@ async function runActSteps(actTabId, data, frameId) {
             flushConsole: flushConsole
           });
       } else {
-        res = { ok: false, error: 'unknown step action: ' + kind + ' (use click|fill|select|check|press|hover|scroll|wait)' };
+        res = { ok: false, error: 'unknown step action: ' + kind + ' (use click|fill|select|check|press|hover|scroll|wait|tap|drag|swipe|pinch)' };
       }
     } catch (e) {
       res = { ok: false, error: e.message };
     }
     res = res || { ok: false, error: 'no result' };
-    if (res.ok && (kind === 'click' || step.settle_ms != null)) {
+    if (res.ok && (kind === 'click' || kind === 'tap' || step.settle_ms != null)) {
       const settleMs = step.settle_ms != null ? step.settle_ms : 600;
       if (settleMs > 0) {
         const settle = await waitForSettle(actTabId, {
@@ -4566,7 +4607,7 @@ async function runActSteps(actTabId, data, frameId) {
         const zipped = actZipCounts(beforeMeasure ? beforeMeasure.counts : null, m.measure.counts);
         if (zipped) res.counts = zipped;
         res.measureSettled = m.settled;
-      } else if (measureWant || kind === 'click') {
+      } else if (measureWant || kind === 'click' || kind === 'tap') {
         res.measureFailed = true;
       }
       if (beforeMeasure && beforeMeasure.watched && beforeMeasure.watched.length) {
@@ -4738,7 +4779,14 @@ async function handleContentAction(id, action, data) {
 
       case 'content.act': {
         const actTabId = await resolveTabId(data, { requireContent: true });
-        sendResponse(id, action, await runActSteps(actTabId, data, data.frameId));
+        // On a viewport tab a call with no frame_id runs in every viewport frame.
+        // The server sends expectHarness when it believes this tab is a viewport tab; if it is not
+        // ours any more, nothing is done in it (with a frame_id this checks, without one the mirror
+        // checks once its turn in the queue has come).
+        const hasFrame = data.frameId !== undefined && data.frameId !== null;
+        if (data.expectHarness === true && VPORTS && hasFrame) await viewportExpectHarness(actTabId);
+        const mirrored = !hasFrame && VPORTS ? await viewportMirrorAct(actTabId, data) : null;
+        sendResponse(id, action, mirrored || await runActSteps(actTabId, data, data.frameId));
         break;
       }
 
@@ -4778,7 +4826,7 @@ async function handleContentAction(id, action, data) {
     }
   } catch (error) {
     if (error.code) {
-      sendError(id, error.code, error.message);
+      sendError(id, error.code, error.message, error.details || {});
     } else {
       sendError(id, 'API_ERROR', `Content API error: ${error.message}`);
     }
@@ -5236,7 +5284,19 @@ async function handleWindowsAction(id, action, data) {
         if (data.left !== undefined) updateOptions.left = data.left;
 
         const updatedWindow = await browser.windows.update(data.windowId, updateOptions);
-        sendResponse(id, action, { window: updatedWindow });
+        // After a resize, what the page inside now sees: a narrow request is clamped by the
+        // browser, and the window's own size says nothing about the page's.
+        const resized = !!(data.state || data.width || data.height);
+        const measured = resized && VPORTS ? await viewportOfWindow(data.windowId) : null;
+        const windowViewport = measured ? measured.viewport : null;
+        // The window is read again once the viewport has been measured, so the two agree: the
+        // answer to the update itself can still show the old size.
+        let settledWindow = updatedWindow;
+        if (windowViewport) {
+          try { settledWindow = await browser.windows.get(data.windowId); } catch (e) { /* keep the first answer */ }
+        }
+        // `tabId` is the window's active tab, the one the viewport was measured in.
+        sendResponse(id, action, windowViewport ? { window: settledWindow, viewport: windowViewport, tabId: measured.tabId } : { window: updatedWindow });
         break;
 
       default:
@@ -6249,6 +6309,10 @@ async function handleTestAction(id, action, data) {
         await handleSetClosedRoots(id, data);
         break;
 
+      case 'test.set_keep_viewport_tab':
+        await handleSetKeepViewportTab(id, data);
+        break;
+
 
       default:
         sendError(id, 'UNKNOWN_ACTION', `Unknown test action: ${action}`);
@@ -6346,6 +6410,18 @@ async function handleSetClosedRoots(id, data) {
     sendResponse(id, 'test.set_closed_roots', { enabled });
   } catch (error) {
     sendError(id, 'STORAGE_ERROR', `Failed to set the closed roots switch: ${error.message}`);
+  }
+}
+
+// Switch "keep the viewport tab open after a multi-size screenshot" on or off, as the Options card
+// does (storage.sync; the reader in viewports.js hears it through storage.onChanged).
+async function handleSetKeepViewportTab(id, data) {
+  try {
+    const keep = !!(data && data.keep === true);
+    await browser.storage.sync.set({ [globalThis.BrowserplugViewports.KEEP_KEY]: keep });
+    sendResponse(id, 'test.set_keep_viewport_tab', { keep });
+  } catch (error) {
+    sendError(id, 'STORAGE_ERROR', `Failed to set the keep-viewport-tab switch: ${error.message}`);
   }
 }
 
@@ -6637,3 +6713,1109 @@ if (browser.contextMenus && browser.contextMenus.onClicked) {
 }
 // Also create it now (covers a plain SW wake that isn't onInstalled/onStartup).
 setupContextMenu();
+
+// ---- viewports (multi-size screenshots; the logic is viewports.js) ----
+// page_screenshot(viewports=[...]) opens a HARNESS tab on the page's origin, replaces its
+// document with a shell of one iframe per size (viewports.js builds it), and takes the
+// pictures the server's layout asks for. One harness per source tab: the registry maps the
+// source tab to it, and a harness tab to its record. The user's own tab is never touched.
+// Chromium has only captureVisibleTab, which sees the active tab's viewport, so the harness
+// tab is brought to the front for the capture (and the previous tab put back), and each pass
+// moves frames into the viewport: the iframe keeps its layout width, so media queries still
+// evaluate at the requested size, and a CSS transform shrinks its painting to the output scale.
+//
+// Calls for one source tab run one after another (viewportSerial): the shell, the frames'
+// scroll positions, the active tab and the registry are shared state, and two builds at once
+// opened two tabs. A call that outlives its time limit is told to stop (run.aborted), so it
+// does not go on flipping the active tab after the caller has been answered.
+const VPORTS = globalThis.BrowserplugViewports || null;
+const KEEP_VIEWPORT_TAB = VPORTS ? VPORTS.createReader(browser) : null;
+async function readKeepViewportTab() {
+  try { return KEEP_VIEWPORT_TAB ? await KEEP_VIEWPORT_TAB.get() : true; } catch (e) { return true; }
+}
+
+const VIEWPORT_HARNESS = new Map();      // harness tab id -> record (below)
+const VIEWPORT_BY_SOURCE = new Map();    // source tab id -> harness tab id
+const VIEWPORT_TOUCH = new Map();        // origin -> {users: Set of harness tab ids, ready: Promise of the registration}
+const VIEWPORT_FRAME_REQS = new Map();   // harness tab id -> Map(frame id -> {state: pending|done|error, error})
+const VIEWPORT_QUEUES = new Map();       // source tab id -> the tail of its queue of calls
+const VIEWPORT_PREPARE_MS = 45000;       // each under the server's 90 s request timeout
+const VIEWPORT_CAPTURE_MS = 40000;
+const VIEWPORT_SOFT_MARGIN_MS = 8000;    // capture stops taking pictures this long before its hard limit and draws what it has
+const VIEWPORT_LOAD_MS = 15000;          // how long the frames get to load
+const VIEWPORT_STUCK_MS = 3000;          // frames still blank after this: the seed may forbid frames
+const VIEWPORT_GRACE_MS = 600;           // request events can trail the page: wait this long before calling frames refused
+const VIEWPORT_STEP_MS = 10000;          // one in-page step
+const VIEWPORT_MAX_KEPT = 4;             // harness tabs kept open per browser
+const VIEWPORT_STORE_KEY = 'browserplugViewportHarness';
+const VIEWPORT_TOUCH_ID = 'browserplug-vp-touch:';
+// A record: {harnessTabId, sourceTabId, sourceUrl, origin, want: [requested frames],
+// frames: [what the last probe saw], touchOrigin, seedIndex: which seed document the shell is
+// on, token: a random string written into the shell, which is how we know the tab is still ours,
+// gen: which build of the shell, touchOk: Set of the touch frames verified as faked, lastUsed,
+// owner: the call using the record now (null when none)}.
+
+function viewportError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+const viewportSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A call that ran past its limit has been answered already; it stops at the next step.
+function viewportCheck(run) {
+  if (run && run.aborted) {
+    throw viewportError('VIEWPORT_STALLED', 'the multi-size screenshot was abandoned: it ran past its time limit');
+  }
+}
+
+// `work(run)` bounded by `ms`; on expiry the run is told to stop. The run knows when it started
+// and how long it has, so a step can work out how much of its hard limit is left.
+function viewportBounded(work, ms, label) {
+  const run = { aborted: false, startedAt: Date.now(), ms };
+  return VPORTS.within(work(run), ms, label).catch((e) => {
+    if (e && e.code === 'VIEWPORT_STALLED') run.aborted = true;
+    throw e;
+  });
+}
+
+// One call at a time per key. A failed call does not block the next. A call gives up its place
+// when it is done or when `ms` have passed since IT started (not since it was queued), whichever
+// is first: a call that hangs inside the browser must not hold every later call for this tab
+// behind it for good, and a call waiting its turn must not release the one running before it.
+function viewportSerial(key, fn, ms) {
+  let work;
+  const tail = (VIEWPORT_QUEUES.get(key) || Promise.resolve()).then(() => {
+    work = Promise.resolve().then(fn);
+    let timer;
+    const expiry = new Promise((resolve) => { timer = setTimeout(resolve, ms > 0 ? ms : VIEWPORT_CAPTURE_MS); });
+    return Promise.race([work.then(() => {}, () => {}), expiry]).then(() => clearTimeout(timer));
+  });
+  VIEWPORT_QUEUES.set(key, tail);
+  tail.then(() => { if (VIEWPORT_QUEUES.get(key) === tail) VIEWPORT_QUEUES.delete(key); });
+  return tail.then(() => work);
+}
+
+// Any page tool that names a harness tab counts as using it (resolveTabId calls this), so the
+// limit on kept tabs never closes one the agent is working in.
+function viewportTouched(tabId) {
+  const rec = VIEWPORT_HARNESS.get(tabId);
+  if (rec) rec.lastUsed = Date.now();
+}
+
+// A call takes a record when it starts using it and gives it back when it is done. Only the call
+// that holds a record may close it, so a call that was abandoned (and answered long ago) and finds
+// that a later call has taken the record leaves its tab alone. A record with a holder is in use.
+function viewportHold(rec) {
+  const held = {};
+  rec.owner = held;
+  return held;
+}
+
+function viewportRelease(rec, held) {
+  if (rec.owner === held) rec.owner = null;
+  rec.lastUsed = Date.now();
+  viewportPersist();
+}
+
+// A random string for one harness, written into its shell. It is how the tab is known as ours.
+function viewportToken() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Run one of viewports.js's page functions in the harness tab. The installer and the touch
+// check read or stop the PAGE's own state, so they run in the main world; the rest use the
+// isolated world, where chrome.runtime.getFrameId is available.
+async function viewportPage(tabId, fn, arg, world) {
+  const results = await executeScriptWithRetry({
+    target: { tabId }, func: fn, args: [arg === undefined ? null : arg], world: world || 'ISOLATED'
+  });
+  return results && results[0] && results[0].result;
+}
+
+// What the frames' requests are doing, which the page cannot see: pending (the server has not
+// answered), done, or failed with the reason (a server that forbids framing, a holder whose
+// Content-Security-Policy refuses frames). A frame with no request at all never left the harness.
+function viewportNoteRequest(d, state) {
+  if (d.type !== 'sub_frame' || !VIEWPORT_HARNESS.has(d.tabId)) return;
+  let reqs = VIEWPORT_FRAME_REQS.get(d.tabId);
+  if (!reqs) { reqs = new Map(); VIEWPORT_FRAME_REQS.set(d.tabId, reqs); }
+  const before = reqs.get(d.frameId) || {};
+  // A new request for the frame starts without the header of the one before it.
+  reqs.set(d.frameId, { state, error: state === 'error' ? d.error : before.error,
+                        guard: state === 'pending' ? undefined : before.guard, parent: d.parentFrameId });
+}
+
+// The framing header a frame's response carried (X-Frame-Options, or a frame-ancestors rule), so a
+// refused frame can name it. The request error alone is "ERR_BLOCKED_BY_RESPONSE" on Chromium.
+function viewportNoteHeaders(d) {
+  if (d.type !== 'sub_frame' || !VIEWPORT_HARNESS.has(d.tabId)) return;
+  let reqs = VIEWPORT_FRAME_REQS.get(d.tabId);
+  if (!reqs) { reqs = new Map(); VIEWPORT_FRAME_REQS.set(d.tabId, reqs); }
+  const before = reqs.get(d.frameId) || {};
+  reqs.set(d.frameId, { state: before.state || 'pending', error: before.error,
+                        guard: VPORTS.framingGuard(d.responseHeaders) || undefined, parent: d.parentFrameId });
+}
+const VIEWPORT_REQUEST_FILTER = { urls: ['<all_urls>'], types: ['sub_frame'] };
+browser.webRequest.onBeforeRequest.addListener((d) => viewportNoteRequest(d, 'pending'), VIEWPORT_REQUEST_FILTER);
+browser.webRequest.onCompleted.addListener((d) => viewportNoteRequest(d, 'done'), VIEWPORT_REQUEST_FILTER);
+browser.webRequest.onErrorOccurred.addListener((d) => viewportNoteRequest(d, 'error'), VIEWPORT_REQUEST_FILTER);
+browser.webRequest.onHeadersReceived.addListener(viewportNoteHeaders, VIEWPORT_REQUEST_FILTER, ['responseHeaders']);
+
+// What the requests say about one frame (`frame` is the probe's row for it). A frame the
+// background has no id for has no request of its own to find: Chrome cannot run a script in the
+// error page of a refused frame, so the id never comes. Every frame of a harness loads the same
+// address, so such a frame is given the refusal of the last direct child of the harness that was
+// refused (an error, or a framing header on its response). Frames inside the frames (parent not
+// the top frame) never count, and neither does a frame that loaded.
+function viewportFrameReq(tabId, frame) {
+  const reqs = VIEWPORT_FRAME_REQS.get(tabId);
+  if (!reqs || !frame) return undefined;
+  const own = typeof frame.frameId === 'number' ? reqs.get(frame.frameId) : undefined;
+  if (own || frame.state === 'ready') return own;
+  let refusal;
+  reqs.forEach((req) => { if (req.parent === 0 && (req.state === 'error' || req.guard)) refusal = req; });
+  return refusal;
+}
+
+function viewportFrameError(tabId, frame) {
+  const req = viewportFrameReq(tabId, frame);
+  return req && req.state === 'error' ? req.error : undefined;
+}
+
+function viewportFrameGuard(tabId, frame) {
+  const req = viewportFrameReq(tabId, frame);
+  return req && req.guard ? req.guard : undefined;
+}
+
+// The harness registry survives a service worker restart, like the armed monitors: a harness
+// tab the user left open would otherwise stop being one. The frame reports are not kept; the
+// next probe rebuilds them. A row is adopted again unless its tab is gone or is not ours.
+function viewportPersist() {
+  try {
+    if (!chrome.storage || !chrome.storage.session) return;
+    const rows = [...VIEWPORT_HARNESS.values()].map((r) => ({
+      harnessTabId: r.harnessTabId, sourceTabId: r.sourceTabId, sourceUrl: r.sourceUrl,
+      origin: r.origin, want: r.want, touchOrigin: r.touchOrigin, seedIndex: r.seedIndex,
+      token: r.token, gen: r.gen, lastUsed: r.lastUsed
+    }));
+    chrome.storage.session.set({ [VIEWPORT_STORE_KEY]: rows }).catch(() => {});
+  } catch (e) { /* best effort */ }
+}
+
+let VIEWPORT_READY = null;
+function viewportReady() {
+  if (!VIEWPORT_READY) VIEWPORT_READY = viewportRestore();
+  return VIEWPORT_READY;
+}
+
+async function viewportRestore() {
+  try {
+    if (!VPORTS || !chrome.storage || !chrome.storage.session) return;
+    const got = await chrome.storage.session.get({ [VIEWPORT_STORE_KEY]: [] });
+    for (const row of got[VIEWPORT_STORE_KEY] || []) {
+      if (!row || VIEWPORT_HARNESS.has(row.harnessTabId)) continue;
+      const rec = Object.assign({}, row, { frames: [], owner: null, lastUsed: row.lastUsed || 0 });
+      // The tab may have been closed, or navigated by the user, while the worker was away. One that
+      // cannot be read just now is adopted: every use of a harness asks again whose it is.
+      let state = 'ours';
+      try { state = await viewportOwnership(rec); } catch (e) { /* could not tell */ }
+      if (state === 'foreign') continue;
+      VIEWPORT_HARNESS.set(rec.harnessTabId, rec);
+      VIEWPORT_BY_SOURCE.set(rec.sourceTabId, rec.harnessTabId);
+      if (rec.touchOrigin) await viewportTouchOn(rec.touchOrigin, rec.harnessTabId, []);
+    }
+    viewportPersist();
+    // A touch registration with no harness behind it (the worker restarted before it was
+    // removed) would keep running in every tab of that origin.
+    const registered = await browser.scripting.getRegisteredContentScripts();
+    const stray = registered.filter((s) => s.id.startsWith(VIEWPORT_TOUCH_ID) &&
+      !VIEWPORT_TOUCH.has(s.id.slice(VIEWPORT_TOUCH_ID.length))).map((s) => s.id);
+    if (stray.length) await browser.scripting.unregisterContentScripts({ ids: stray });
+  } catch (e) { /* best effort */ }
+}
+
+// The touch content script is registered once per origin, for as long as any harness with a
+// touch frame uses it. It runs in the page's main world (no userScripts toggle needed) and stays
+// out of the next browser session. The entry is created before the registration finishes, so a
+// second harness on the same origin joins it instead of registering again.
+function viewportTouchOff(origin, tabId) {
+  const entry = VIEWPORT_TOUCH.get(origin);
+  if (!entry) return;
+  entry.users.delete(tabId);
+  if (entry.users.size) return;
+  VIEWPORT_TOUCH.delete(origin);
+  entry.ready
+    .then(() => browser.scripting.unregisterContentScripts({ ids: [VIEWPORT_TOUCH_ID + origin] }))
+    .catch(() => {});
+}
+
+async function viewportTouchOn(origin, tabId, warnings) {
+  let entry = VIEWPORT_TOUCH.get(origin);
+  if (!entry) {
+    const id = VIEWPORT_TOUCH_ID + origin;
+    entry = { users: new Set(), ready: null };
+    entry.ready = (async () => {
+      const have = await browser.scripting.getRegisteredContentScripts({ ids: [id] });
+      if (!have.length) {
+        await browser.scripting.registerContentScripts([{
+          id, matches: [VPORTS.touchPattern(origin)], js: [VPORTS.TOUCH_FILE], allFrames: true,
+          runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false
+        }]);
+      }
+    })();
+    VIEWPORT_TOUCH.set(origin, entry);
+  }
+  entry.users.add(tabId);
+  try {
+    await entry.ready;
+    return true;
+  } catch (e) {
+    entry.users.delete(tabId);
+    if (!entry.users.size && VIEWPORT_TOUCH.get(origin) === entry) VIEWPORT_TOUCH.delete(origin);
+    warnings.push('touch emulation is unavailable, so @touch frames are plain: ' + ((e && e.message) || e));
+    return false;
+  }
+}
+
+function viewportForget(rec) {
+  VIEWPORT_HARNESS.delete(rec.harnessTabId);
+  if (VIEWPORT_BY_SOURCE.get(rec.sourceTabId) === rec.harnessTabId) VIEWPORT_BY_SOURCE.delete(rec.sourceTabId);
+  VIEWPORT_FRAME_REQS.delete(rec.harnessTabId);
+  if (rec.touchOrigin) viewportTouchOff(rec.touchOrigin, rec.harnessTabId);
+  rec.touchOrigin = null;
+  viewportPersist();
+}
+
+// A closed tab is forgotten: a harness with its registry entry and touch registration, a
+// source tab as the key of its harness (the harness stays and keeps its URL).
+browser.tabs.onRemoved.addListener((tabId) => {
+  const rec = VIEWPORT_HARNESS.get(tabId);
+  if (rec) viewportForget(rec);
+  if (VIEWPORT_BY_SOURCE.delete(tabId)) viewportPersist();
+});
+
+async function viewportTabOrNull(tabId) {
+  try { return await browser.tabs.get(tabId); } catch (e) { return null; }
+}
+
+// Is this tab a harness of ours right now? The tab screenshot asks before it captures anything:
+// a tab that is one is not photographed as a page, the server shoots its frames. A tab that is
+// not ours any more is forgotten; one that cannot be read just now is treated as an ordinary tab.
+async function viewportIsHarness(tabId) {
+  await viewportReady();
+  const rec = VIEWPORT_HARNESS.get(tabId);
+  if (!rec) return false;
+  try {
+    if ((await viewportOwnership(rec)) !== 'foreign') return true;
+    viewportForget(rec);
+  } catch (e) { /* could not tell */ }
+  return false;
+}
+
+// Wait for the tab's navigation to commit and its load to finish, bounded.
+async function viewportLoad(tabId, since, url) {
+  const c = await waitForCommit(tabId, since, 8000);
+  if (!c.committed) {
+    throw viewportError('VIEWPORT_HARNESS_FAILED', 'the viewport tab did not load ' + url +
+      (c.navError ? ' (' + humanizeNetError(c.navError) + ')' : ''));
+  }
+  const until = Date.now() + 8000;
+  while (Date.now() < until) {
+    const tab = await viewportTabOrNull(tabId);
+    if (!tab || tab.status === 'complete') break;
+    await viewportSleep(100);
+  }
+}
+
+// Open the harness tab on the first seed that loads: next to the source and in its window. A
+// seed that does not load is closed again before the next is tried.
+async function viewportOpenTab(source, seeds) {
+  let last = null;
+  for (let i = 0; i < seeds.length; i++) {
+    const since = Date.now();
+    const opts = { active: false, url: seeds[i] };
+    if (typeof source.windowId === 'number') opts.windowId = source.windowId;
+    if (typeof source.index === 'number') opts.index = source.index + 1;
+    const tab = await browser.tabs.create(opts);
+    try {
+      await viewportLoad(tab.id, since, seeds[i]);
+      return { tab, seedIndex: i };
+    } catch (e) {
+      last = e;
+      try { await browser.tabs.remove(tab.id); } catch (e2) { /* already gone */ }
+    }
+  }
+  throw last || viewportError('VIEWPORT_HARNESS_FAILED', 'no viewport tab could be opened');
+}
+
+// Put the shell into the harness tab. The tab has to be ours: just opened here, or checked by
+// viewportOwnership. Seeds are tried in order from `from`: the first is a script-free file on
+// the origin, the second the page itself. In place first (no `from`) for a tab that already
+// shows a seed.
+async function viewportBuildShell(rec, seeds, from) {
+  rec.gen = (rec.gen || 0) + 1;
+  rec.touchOk = new Set();
+  const cfg = { origin: rec.origin, sourceUrl: rec.sourceUrl, frames: rec.want, gen: rec.gen, token: rec.token };
+  let last = null;
+  const attempt = async () => {
+    try { last = await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.installShell, cfg, 'MAIN'), VIEWPORT_STEP_MS, 'building the viewport shell'); }
+    catch (e) { last = { ok: false, reason: (e && e.message) || String(e) }; }
+    return !!(last && last.ok);
+  };
+  const done = () => {
+    viewportPersist();
+    return last;
+  };
+  VIEWPORT_FRAME_REQS.delete(rec.harnessTabId);
+  if (from == null && await attempt()) return done();
+  for (let i = from || 0; i < seeds.length; i++) {
+    try {
+      const since = Date.now();
+      await browser.tabs.update(rec.harnessTabId, { url: seeds[i] });
+      await viewportLoad(rec.harnessTabId, since, seeds[i]);
+      rec.seedIndex = i;
+    } catch (e) { last = { ok: false, reason: (e && e.message) || String(e) }; continue; }
+    if (await attempt()) return done();
+  }
+  throw viewportError('VIEWPORT_HARNESS_FAILED', 'could not build the viewport frames on ' + rec.origin +
+    ': ' + ((last && last.reason) || 'unknown') + '. The extension may not be allowed to run scripts on that site.');
+}
+
+// Read the harness tab. A page that answers without our token is somebody else's: the user
+// navigated the tab, or a page took it over (NOT_A_VIEWPORT_TAB). Any other failure is the
+// browser not answering, which says nothing about whose the tab is.
+async function viewportProbe(rec) {
+  const probe = await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.probeFrames), VIEWPORT_STEP_MS, 'reading the viewport frames');
+  if (!probe || !probe.shell || probe.token !== rec.token) {
+    throw viewportError('NOT_A_VIEWPORT_TAB', 'Tab ' + rec.harnessTabId + ' no longer shows its viewport frames ' +
+      '(it was navigated away). Take the screenshot again on the source tab to build it anew.');
+  }
+  await viewportFrameIds(rec, probe);
+  return probe;
+}
+
+// Chrome gives a script no dependable way to ask for its own frame id (Canary defines a global
+// `browser` whose runtime has no getFrameId, and the page-side lookup found none). So the
+// background asks every frame of the tab at once: scripting.executeScript with allFrames says
+// which frame each answer came from, and each frame answers with the index of the iframe that
+// holds it (VPORTS.page.frameIndex). A frame that cannot reach its holder (another origin, a
+// refused document) has no answer and stays without an id, which is "not available" to a mirror.
+// The answer is kept for this build of the shell and asked again only for a frame still missing,
+// at most every VIEWPORT_IDS_EVERY_MS.
+const VIEWPORT_IDS_EVERY_MS = 400;
+async function viewportFrameIds(rec, probe) {
+  const missing = probe.frames.filter((f) => typeof f.frameId !== 'number');
+  if (!missing.length) return;
+  let kept = rec.frameIds && rec.frameIds.gen === rec.gen ? rec.frameIds : null;
+  const complete = kept && missing.every((f) => kept.map.has(f.index));
+  if (!complete && (!kept || Date.now() - kept.at >= VIEWPORT_IDS_EVERY_MS)) {
+    const map = new Map();
+    try {
+      const res = await VPORTS.within(browser.scripting.executeScript({
+        target: { tabId: rec.harnessTabId, allFrames: true }, func: VPORTS.page.frameIndex
+      }), VIEWPORT_STEP_MS, 'reading the frame ids');
+      for (const r of res || []) {
+        if (r && typeof r.frameId === 'number' && typeof r.result === 'number') map.set(r.result, r.frameId);
+      }
+    } catch (e) { /* the ids stay unknown */ }
+    kept = rec.frameIds = { gen: rec.gen, at: Date.now(), map };
+  }
+  for (const f of missing) if (kept && kept.map.has(f.index)) f.frameId = kept.map.get(f.index);
+}
+
+// Whose is this tab? 'ours': it shows our shell (the page we can read has our token). 'revive':
+// the browser unloaded it (discarded), so there is nothing to read; it is loaded onto its seed
+// again and rebuilt. 'foreign': gone, a privileged page, or a page we can read that lacks our
+// token: left alone, never rebuilt in and never closed. When the tab cannot be read for any other
+// reason nothing is known, so the call fails with VIEWPORT_STALLED and changes nothing.
+async function viewportOwnership(rec) {
+  const tab = await viewportTabOrNull(rec.harnessTabId);
+  if (!tab) return 'foreign';
+  if (tab.discarded || tab.status === 'unloaded') return 'revive';
+  if (isPrivilegedUrl(tab.url)) return 'foreign';
+  try {
+    await viewportProbe(rec);
+    return 'ours';
+  } catch (e) {
+    if (e && e.code === 'NOT_A_VIEWPORT_TAB') return 'foreign';
+    throw viewportError('VIEWPORT_STALLED', 'Tab ' + rec.harnessTabId + ' could not be read just now (' +
+      ((e && e.message) || e) + '), so nothing was changed. Try again in a moment.');
+  }
+}
+
+// Close a registered harness, but only if this call still holds it and the tab is ours just now.
+// A tab the user took over is forgotten and left open. Says whether it was closed.
+async function viewportCloseIfOurs(rec, held) {
+  if (rec.owner !== held) return false;
+  const state = await viewportOwnership(rec);
+  if (rec.owner !== held) return false;
+  if (state === 'foreign') {
+    viewportForget(rec);
+    return false;
+  }
+  await viewportClose(rec);
+  return true;
+}
+
+// Load a harness the browser unloaded back onto its seed and build the shell again for the sizes
+// it had, then check touch again.
+async function viewportRevive(rec, run, warnings) {
+  await viewportBuildShell(rec, VPORTS.seedUrls(rec.sourceUrl), rec.seedIndex || 0);
+  viewportCheck(run);
+  const waited = await viewportWaitLoaded(rec, VIEWPORT_LOAD_MS, run);
+  await viewportMeasure(rec, waited.waitedMs, waited.probe);
+  if (rec.touchOrigin) await viewportVerifyTouch(rec, warnings, run);
+}
+
+// A harness that is going to be used: refuse one that is not ours, revive one that needs it.
+async function viewportEnsure(rec, run, warnings) {
+  const state = await viewportOwnership(rec);
+  if (state === 'foreign') {
+    viewportForget(rec);
+    throw viewportError('NOT_A_VIEWPORT_TAB', 'Tab ' + rec.harnessTabId + ' no longer shows its viewport frames ' +
+      '(it was navigated away). Take the screenshot again on the source tab to build it anew.');
+  }
+  if (state === 'revive') await viewportRevive(rec, run, warnings);
+}
+
+// What page_act says when the server believed the tab was a harness and it is not (any more).
+function viewportGone(tabId) {
+  return viewportError('NOT_A_VIEWPORT_TAB', 'Tab ' + tabId + ' is no longer a viewport tab (it was closed or ' +
+    'navigated away), so nothing was done in it. Build it again with page_screenshot(viewports=[...]) on the source tab.');
+}
+
+// page_act with expectHarness and a frame_id: the server believes this tab is a harness. If it is
+// not ours any more, or was unloaded (its frames have new ids), no step is run. Without a frame_id
+// the mirror makes the same check itself once its turn in the queue comes.
+async function viewportExpectHarness(tabId) {
+  await viewportReady();
+  const rec = VIEWPORT_HARNESS.get(tabId);
+  if (!rec) throw viewportGone(tabId);
+  const state = await viewportOwnership(rec);
+  if (state === 'foreign') { viewportForget(rec); throw viewportGone(tabId); }
+  if (state === 'revive') {
+    throw viewportError('NOT_A_VIEWPORT_TAB', 'The viewport tab ' + tabId + ' was unloaded, so its frames have new ids. ' +
+      'Shoot it again with page_screenshot(tab_id=' + tabId + ') to rebuild it, then act again.');
+  }
+}
+
+// Poll until no frame is still loading, or `ms` have passed. `stuck` is true when no frame got
+// anywhere because its holder refused it: each is blank with no request made for it, or failed
+// on the holder's Content-Security-Policy (Chrome: net::ERR_BLOCKED_BY_CSP, which is the
+// holder's policy, not the framed server's), or is unreadable with no request at all. A frame
+// whose request is pending (a slow server) is not stuck. That is a reason to try the page
+// itself as the seed.
+async function viewportWaitLoaded(rec, ms, run) {
+  const t0 = Date.now();
+  for (;;) {
+    viewportCheck(run);
+    const probe = await viewportProbe(rec);
+    const waitedMs = Date.now() - t0;
+    const blank = (f) => {
+      const req = viewportFrameReq(rec.harnessTabId, f);
+      if (req && req.state === 'pending') return false;
+      if (req && req.state === 'error') return /BLOCKED_BY_CSP|CSP_FRAME_SRC|FRAME_SRC/i.test(req.error || '');
+      if (req) return false;
+      return (f.state === 'loading' && (!f.url || f.url === 'about:blank')) || f.state === 'unreachable';
+    };
+    const stuck = probe.frames.length > 0 && probe.frames.every(blank);
+    const loading = probe.frames.some((f) => f.state === 'loading');
+    // The request events of a failing frame can trail the page by a moment, so "refused" needs
+    // a short grace before it is believed, and a frame that is still loading a longer one.
+    const proven = stuck && waitedMs >= (loading ? VIEWPORT_STUCK_MS : VIEWPORT_GRACE_MS);
+    if ((!loading && !stuck) || waitedMs >= ms || proven) {
+      viewportCheck(run);     // a call that was abandoned while the probe was out goes no further (no rebuild, no measure)
+      return { probe, waitedMs, stuck };
+    }
+    await viewportSleep(150);
+  }
+}
+
+// Read every frame and store the result on the record.
+async function viewportMeasure(rec, waitedMs, probeIn) {
+  const probe = probeIn || await viewportProbe(rec);
+  let known = [];
+  try { known = (await browser.webNavigation.getAllFrames({ tabId: rec.harnessTabId })) || []; } catch (e) { /* url stays unknown */ }
+  rec.laid = probe.laid;
+  rec.frames = rec.want.map((want) => {
+    const seen = probe.frames.find((f) => f.index === want.index);
+    const frameId = seen && seen.frameId;
+    const urlRow = known.find((k) => k.frameId === frameId);
+    return VPORTS.frameReport(want, seen, {
+      url: urlRow && urlRow.url, error: viewportFrameError(rec.harnessTabId, seen),
+      guard: viewportFrameGuard(rec.harnessTabId, seen), origin: rec.origin, waitedMs
+    });
+  });
+  viewportMarkTouch(rec);
+  return rec.frames;
+}
+
+// A touch frame says whether the fake verifiably took effect (a plain frame says nothing), so
+// the server does not have to read a warning to know. A frame that failed to load is not faked.
+function viewportMarkTouch(rec) {
+  for (const f of rec.frames) {
+    if (f.touch) f.touchApplied = !!(f.ok && rec.touchOk && rec.touchOk.has(f.index));
+  }
+}
+
+// A read that must not fail the call it is part of: on an error it warns and answers null.
+async function viewportTouchSafe(rec, warnings) {
+  try { return await viewportTouchNow(rec); } catch (e) {
+    warnings.push('could not check touch emulation: ' + ((e && e.message) || e));
+    return null;
+  }
+}
+
+// Which touch frames are faked right now, read the way the page reads its own navigator.
+async function viewportTouchNow(rec) {
+  const want = rec.frames.filter((f) => f.touch && f.ok).map((f) => f.index);
+  if (!want.length) return new Set();
+  const res = (await viewportPage(rec.harnessTabId, VPORTS.page.checkTouch, want, 'MAIN')) || [];
+  return new Set(res.filter((r) => r.ok).map((r) => r.index));
+}
+
+// Did the touch script reach each touch frame? It is registered only just before the frames
+// load, so a frame that came up first is loaded again once.
+async function viewportVerifyTouch(rec, warnings, run) {
+  if (!rec.frames.some((f) => f.touch && f.ok)) return;
+  let faked = await viewportTouchSafe(rec, warnings);
+  if (!faked) { rec.touchOk = new Set(); viewportMarkTouch(rec); return; }
+  const bad = () => rec.frames.filter((f) => f.touch && f.ok && !faked.has(f.index)).map((f) => f.index);
+  if (bad().length) {
+    await viewportPage(rec.harnessTabId, VPORTS.page.reloadFrames, bad());
+    const waited = await viewportWaitLoaded(rec, 8000, run);
+    await viewportMeasure(rec, waited.waitedMs, waited.probe);
+    faked = (await viewportTouchSafe(rec, warnings)) || new Set();
+  }
+  rec.touchOk = faked;
+  viewportMarkTouch(rec);
+  const left = bad();
+  if (left.length) {
+    warnings.push('touch emulation did not take effect in ' + left.map((i) => VPORTS.labelFor(i)).join(', ') +
+      ' (maxTouchPoints is still 0 there), so those frames are plain');
+  }
+}
+
+// Let fonts and images finish, and for a full-page shot scroll each frame through its length
+// once so lazy loaders run; then put the frames back at the top.
+async function viewportSettle(rec, fullPage, settleMs, run) {
+  if (settleMs === 0) return;
+  const cap = settleMs == null ? 1200 : Math.max(0, settleMs);
+  try {
+    await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.settleFrames,
+      { capMs: cap, mode: fullPage ? 'all' : 'view' }), cap + 3000, 'settling the viewport frames');
+  } catch (e) { /* best effort */ }
+  if (!fullPage) return;
+  const ok = rec.frames.filter((f) => f.ok);
+  const end = Date.now() + 8000;
+  const bands = Math.min(40, Math.max(0, ...ok.map((f) => Math.ceil((f.contentHeight || f.h) / f.h))));
+  try {
+    for (let band = 1; band < bands && Date.now() < end; band++) {
+      viewportCheck(run);
+      const items = ok.filter((f) => band * f.h < (f.contentHeight || 0)).map((f) => ({ index: f.index, y: band * f.h }));
+      if (!items.length) break;
+      await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.scrollFrames, items), 5000, 'scrolling a frame');
+      await viewportSleep(60);
+    }
+    await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.scrollFrames,
+      ok.map((f) => ({ index: f.index, y: 0 }))), 5000, 'scrolling the frames back');
+  } catch (e) {
+    if (e && e.code === 'VIEWPORT_STALLED' && run && run.aborted) throw e;
+  }
+}
+
+function viewportReply(rec, reused, warnings) {
+  const out = { harnessTabId: rec.harnessTabId, sourceTabId: rec.sourceTabId, sourceUrl: rec.sourceUrl,
+                reused: !!reused, frames: rec.frames };
+  if (warnings.length) out.warnings = warnings;
+  const late = rec.frames.filter((f) => f.warning).map((f) => f.label + ': ' + f.warning);
+  if (late.length) out.warnings = (out.warnings || []).concat(late);
+  return out;
+}
+
+async function viewportClose(rec) {
+  try { await browser.tabs.remove(rec.harnessTabId); } catch (e) { /* already gone */ }
+  viewportForget(rec);
+}
+
+// At most VIEWPORT_MAX_KEPT harness tabs stay open. Making room closes the one used longest ago
+// (lastUsed, which every page tool that names a harness refreshes) that no call is using, after
+// checking that it is still ours: a tab the user took over is only forgotten, and one that cannot
+// be read just now is skipped. If every one is in use, the new tab opens over the limit.
+async function viewportMakeRoom(warnings) {
+  const skipped = new Set();
+  while (VIEWPORT_HARNESS.size >= VIEWPORT_MAX_KEPT) {
+    let oldest = null;
+    for (const r of VIEWPORT_HARNESS.values()) {
+      if (r.owner || skipped.has(r)) continue;
+      if (!oldest || (r.lastUsed || 0) < (oldest.lastUsed || 0)) oldest = r;
+    }
+    if (!oldest) {
+      warnings.push((VIEWPORT_HARNESS.size + 1) + ' viewport tabs open');
+      return;
+    }
+    const id = oldest.harnessTabId;
+    const held = viewportHold(oldest);
+    try {
+      if (await viewportCloseIfOurs(oldest, held)) warnings.push('closed viewport tab ' + id + ' (limit ' + VIEWPORT_MAX_KEPT + ')');
+    } catch (e) {
+      skipped.add(oldest);
+    } finally { viewportRelease(oldest, held); }
+  }
+}
+
+// viewports.prepare: find or build the harness, load the frames, measure them.
+async function viewportPrepare(data, run) {
+  if (!VPORTS) throw viewportError('VIEWPORTS_UNAVAILABLE', 'viewports.js did not load in this extension');
+  viewportCheck(run);
+  await viewportReady();
+  const tabId = await resolveTabId(data);
+  const warnings = [];
+  const asked = Array.isArray(data.viewports) ? data.viewports : [];
+  const fullPage = !!data.fullPage;
+  let rec = VIEWPORT_HARNESS.get(tabId) || null;
+
+  if (!asked.length) {
+    // Re-measure a harness as it is now (after a reload of the page in the frames, say).
+    if (!rec) throw viewportError('NOT_A_VIEWPORT_TAB', 'Tab ' + tabId + ' is not a viewport tab. Pass viewports=["375x812", "1280"] to build one from a page.');
+    const held = viewportHold(rec);
+    try {
+      const state = await viewportOwnership(rec);
+      if (state === 'foreign') {
+        viewportForget(rec);
+        throw viewportError('NOT_A_VIEWPORT_TAB', 'Tab ' + tabId + ' no longer shows its viewport frames. Take the screenshot again on the source tab to build it anew.');
+      }
+      if (state === 'revive') await viewportRevive(rec, run, warnings);
+      const waited = await viewportWaitLoaded(rec, VIEWPORT_LOAD_MS, run);
+      await viewportMeasure(rec, waited.waitedMs, waited.probe);
+      viewportCheck(run);
+      await viewportSettle(rec, fullPage, data.settleMs, run);
+      viewportCheck(run);
+      await viewportMeasure(rec, waited.waitedMs);
+      // The frames may have been reloaded since: say what is faked now.
+      rec.touchOk = (await viewportTouchSafe(rec, warnings)) || new Set();
+      viewportMarkTouch(rec);
+      return viewportReply(rec, true, warnings);
+    } finally { viewportRelease(rec, held); }
+  }
+
+  const want = VPORTS.normalizeViewports(asked);
+  let sourceTabId, sourceUrl, source = null;
+  if (rec) {
+    sourceTabId = rec.sourceTabId;
+    sourceUrl = rec.sourceUrl;
+  } else {
+    source = await browser.tabs.get(tabId);
+    sourceTabId = tabId;
+    sourceUrl = source.url;
+    const known = VIEWPORT_BY_SOURCE.get(sourceTabId);
+    if (known != null && VIEWPORT_HARNESS.has(known)) rec = VIEWPORT_HARNESS.get(known);
+  }
+  let held = null;          // this call's hold on the record it works in
+  let from;                 // a harness the browser unloaded is built again from its seed, not in place
+  let createdHere = false;
+  try {
+    if (rec) {
+      held = viewportHold(rec);
+      const state = await viewportOwnership(rec);
+      if (state === 'foreign') {
+        // The tab is not showing our shell any more (the user navigated it, or a page took it
+        // over): leave it alone and open a fresh one next to whatever is left.
+        const old = await viewportTabOrNull(rec.harnessTabId);
+        viewportForget(rec);
+        rec = null;
+        held = null;
+        source = source || old || await viewportTabOrNull(sourceTabId);
+        if (!source) throw viewportError('NOT_A_VIEWPORT_TAB', 'Neither the viewport tab nor its source tab is there any more.');
+      } else if (state === 'revive') {
+        from = rec.seedIndex || 0;
+      }
+    }
+    const refusal = VPORTS.sourceRefusal(sourceUrl);
+    if (refusal) throw viewportError('VIEWPORT_SOURCE_UNSUPPORTED', refusal);
+    const origin = VPORTS.originOf(sourceUrl);
+    const seeds = VPORTS.seedUrls(sourceUrl);
+    const reused = !!rec;
+
+    if (!rec) {
+      await viewportMakeRoom(warnings);
+      viewportCheck(run);
+      const opened = await viewportOpenTab(source, seeds);
+      rec = { harnessTabId: opened.tab.id, sourceTabId, sourceUrl, origin, want, frames: [], touchOrigin: null,
+              seedIndex: opened.seedIndex, token: viewportToken(), gen: 0, lastUsed: Date.now(), owner: null };
+      VIEWPORT_HARNESS.set(rec.harnessTabId, rec);
+      VIEWPORT_BY_SOURCE.set(sourceTabId, rec.harnessTabId);
+      held = viewportHold(rec);
+      createdHere = true;
+    }
+    viewportCheck(run);
+    // A source that moved since the last shot makes the same harness load its new URL.
+    rec.sourceUrl = sourceUrl;
+    rec.sourceTabId = sourceTabId;
+    rec.origin = origin;
+    rec.want = want;
+    VIEWPORT_BY_SOURCE.set(sourceTabId, rec.harnessTabId);
+
+    // The touch script has to be registered before the frames start loading.
+    const wantsTouch = want.some((f) => f.touch);
+    if (wantsTouch && rec.touchOrigin !== origin) {
+      if (rec.touchOrigin) viewportTouchOff(rec.touchOrigin, rec.harnessTabId);
+      rec.touchOrigin = (await viewportTouchOn(origin, rec.harnessTabId, warnings)) ? origin : null;
+    } else if (!wantsTouch && rec.touchOrigin) {
+      viewportTouchOff(rec.touchOrigin, rec.harnessTabId);
+      rec.touchOrigin = null;
+    }
+    viewportPersist();
+
+    await viewportBuildShell(rec, seeds, from);
+    viewportCheck(run);
+    let waited = await viewportWaitLoaded(rec, VIEWPORT_LOAD_MS, run);
+    if (waited.stuck && !rec.seedIndex && seeds.length > 1) {
+      // Nothing loaded in any frame because the seed document forbids frames. Try the page itself.
+      try {
+        await viewportBuildShell(rec, seeds, 1);
+        waited = await viewportWaitLoaded(rec, VIEWPORT_LOAD_MS, run);
+      } catch (e) {
+        if (e && e.code === 'VIEWPORT_STALLED') throw e;
+      }
+    }
+    await viewportMeasure(rec, waited.waitedMs, waited.probe);
+    viewportCheck(run);
+    if (rec.touchOrigin) await viewportVerifyTouch(rec, warnings, run);
+    viewportCheck(run);
+    await viewportSettle(rec, fullPage, data.settleMs, run);
+    viewportCheck(run);
+    await viewportMeasure(rec, waited.waitedMs);
+    viewportCheck(run);
+
+    const reply = viewportReply(rec, reused, warnings);
+    if (!rec.frames.some((f) => f.ok)) {
+      // Nothing to shoot or act in: do not leave an empty harness behind. A tab this call opened
+      // is closed; one it did not is closed only if it is still ours (else it is only forgotten).
+      if (createdHere) await viewportClose(rec);
+      else {
+        try { await viewportCloseIfOurs(rec, held); } catch (e) { /* could not tell: it stays */ }
+      }
+      if (!VIEWPORT_HARNESS.has(rec.harnessTabId)) reply.harnessClosed = true;
+    }
+    return reply;
+  } catch (e) {
+    // A tab that was taken over is forgotten. Whatever this call opened it closes, and with it the
+    // touch registration it added, unless a later call took the record in the meantime. A harness
+    // that was already there stays.
+    if (rec && e && e.code === 'NOT_A_VIEWPORT_TAB') viewportForget(rec);
+    else if (createdHere && rec.owner === held) await viewportClose(rec);
+    throw e;
+  } finally {
+    if (rec && held) viewportRelease(rec, held);
+  }
+}
+
+// viewports.capture: take the pieces the layout asks for and draw the one image. A segment of
+// the layout is taken as slices a frame can show at once (viewports.js sliceSegment). The slices,
+// each cut to what one screen holds (splitRegion), are packed into passes (planPasses: one
+// block per frame per pass), and a pass shoots its frames together with one captureVisibleTab.
+async function viewportCapture(data, run) {
+  if (!VPORTS) throw viewportError('VIEWPORTS_UNAVAILABLE', 'viewports.js did not load in this extension');
+  await viewportReady();
+  viewportCheck(run);
+  const rec = VIEWPORT_HARNESS.get(data.harnessTabId);
+  if (!rec) throw viewportError('NOT_A_VIEWPORT_TAB', 'Tab ' + data.harnessTabId + ' is not a viewport tab.');
+  const layout = VPORTS.checkLayout(data.layout);
+  const format = data.format === 'jpeg' ? 'jpeg' : 'png';
+  const quality = data.quality || 90;
+  const settleMs = data.settleMs;
+  // The soft limit is counted back from this call's hard one, which started when the request came in.
+  const started = run && run.startedAt ? run.startedAt : Date.now();
+  const softDeadline = started + (run && run.ms ? run.ms : VIEWPORT_CAPTURE_MS) - VIEWPORT_SOFT_MARGIN_MS;
+  const warnings = [];
+  let reply = null;
+  let failure = null;
+  let firstError = null;
+  let timedOut = false;
+  const held = viewportHold(rec);
+  try {
+    try {
+      await viewportEnsure(rec, run, warnings);
+      await viewportMeasure(rec, 0);
+    } catch (e) {
+      if (e && e.code === 'NOT_A_VIEWPORT_TAB') viewportForget(rec);
+      throw e;
+    }
+    const gen = rec.gen;
+    if (rec.laid === false) {
+      warnings.push('the viewport tab is not laid out (its window is minimized or has no size), so the picture may be blank');
+    }
+    const { jobs, errors } = VPORTS.captureJobs(layout, (index) => rec.frames.find((f) => f.index === index));
+    const pieces = Object.assign({}, errors);
+    const piece = (job) => pieces[job.key] || (pieces[job.key] = { parts: [], holes: [] });
+    const hole = (job, error) => {
+      if (!firstError && error !== 'ran out of time') firstError = error;
+      piece(job).holes.push({ dx: 0, dy: job.slice.dy, dw: job.seg.dstW, dh: job.slice.dh, error });
+    };
+
+    // The harness has to be the active tab of its window while the pictures are taken.
+    viewportCheck(run);
+    const tab = await browser.tabs.get(rec.harnessTabId);
+    let restoreTabId = null;
+    if (!tab.active) {
+      const [prev] = await browser.tabs.query({ active: true, windowId: tab.windowId });
+      if (prev) restoreTabId = prev.id;
+      await browser.tabs.update(rec.harnessTabId, { active: true });
+      await viewportSleep(250);
+    }
+    const sizes = {};
+    rec.frames.forEach((f) => { sizes[f.index] = { w: f.w, h: f.h }; });
+    // A full-page shot is cut into slices, and a classic scrollbar would be drawn at the edge of
+    // every one of them: hide it in the frames that are cut, for the length of the shot. A shot of
+    // one viewport keeps its scrollbar, which a desktop frame legitimately shows.
+    const bars = VPORTS.scrollbarFrames(jobs);
+    const barsOn = async (on) => {
+      if (!bars.length) return;
+      try {
+        await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.scrollbars, { on, indices: bars }), VIEWPORT_STEP_MS, 'hiding the scrollbars');
+      } catch (e) { /* a frame keeps its scrollbar */ }
+    };
+    let taken = 0;
+    await barsOn(true);
+    try {
+      // Hide everything once, only to learn the viewport the passes have to fit.
+      const info = await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.stage, { gen, items: [] }), VIEWPORT_STEP_MS, 'preparing the viewport tab');
+      if (info && info.stale) throw viewportError('VIEWPORT_STALLED', 'the viewport tab was rebuilt while its picture was being taken');
+      const dpr = info.dpr > 0 ? info.dpr : 1;
+      if (!(info.cw >= 16 && info.ch >= 16)) {
+        throw viewportError('VIEWPORT_CAPTURE_FAILED', 'the viewport tab has no layout (its window is minimized or has no size), so nothing can be captured');
+      }
+      const maxW = Math.floor(info.cw * dpr), maxH = Math.floor(info.ch * dpr);
+      const k = layout.scale / dpr;
+      const blocks = [];
+      for (const job of jobs) {
+        for (const sub of VPORTS.splitRegion(job.seg.dstW, job.slice.dh, maxW, maxH)) {
+          blocks.push({ key: job.frame.index, job, sub, w: sub.ow, h: sub.oh });
+        }
+      }
+      const passes = VPORTS.planPasses(blocks, maxW, maxH);
+      for (let p = 0; p < passes.length; p++) {
+        viewportCheck(run);
+        const pass = passes[p];
+        if (Date.now() > softDeadline) {
+          timedOut = true;
+          for (const later of passes.slice(p)) for (const it of later) hole(it.block.job, 'ran out of time');
+          warnings.push('stopped after ' + p + ' of ' + passes.length + ' passes of pictures (time limit); the rest of the picture is blank');
+          break;
+        }
+        const placed = await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.scrollFrames,
+          pass.map((it) => ({ index: it.block.job.frame.index, y: it.block.job.slice.srcY }))), VIEWPORT_STEP_MS, 'scrolling the frames');
+        const items = pass.map((it) => {
+          const b = it.block;
+          const at = placed.find((q) => q.index === b.job.frame.index) || {};
+          // The browser clamps a scroll past the end of the page; the slice starts that far down.
+          const offset = at.scrollY == null ? 0 : Math.max(0, b.job.slice.srcY - at.scrollY);
+          const region = { fx: b.sub.ox / layout.scale, fy: offset + b.sub.oy / layout.scale,
+                           fw: b.sub.ow / layout.scale, fh: b.sub.oh / layout.scale };
+          return { index: b.job.frame.index, css: VPORTS.stageStyle(b.job.frame, region, it.x, it.y, dpr, k) };
+        });
+        const staged = await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.stage, { gen, items }), VIEWPORT_STEP_MS, 'placing the frames');
+        if (staged && staged.stale) throw viewportError('VIEWPORT_STALLED', 'the viewport tab was rebuilt while its picture was being taken');
+        if (settleMs !== 0) {
+          const cap = settleMs == null ? 1200 : settleMs;
+          try {
+            await VPORTS.within(viewportPage(rec.harnessTabId, VPORTS.page.settleFrames,
+              { capMs: p === 0 ? cap : Math.min(cap, 350), mode: 'view' }), cap + 3000, 'settling the frames');
+          } catch (e) { /* best effort */ }
+        }
+        await viewportSleep(120);
+        viewportCheck(run);
+        try {
+          const dataUrl = await raceCapture(captureVisiblePaced(tab.windowId, { format: 'png' }), 'captureVisibleTab');
+          const bmp = await loadBitmap(dataUrl);
+          const ratio = bmp.width / Math.max(1, info.cw * dpr);
+          for (const it of pass) {
+            const b = it.block;
+            piece(b.job).parts.push({ image: bmp, sx: Math.round(it.x * ratio), sy: Math.round(it.y * ratio),
+                                      sw: Math.round(b.sub.ow * ratio), sh: Math.round(b.sub.oh * ratio),
+                                      dx: b.sub.ox, dy: b.job.slice.dy + b.sub.oy, dw: b.sub.ow, dh: b.sub.oh });
+          }
+          taken += pass.length;
+        } catch (e) {
+          if (e && e.code === 'WINDOW_NOT_PAINTED') throw e;
+          for (const it of pass) hole(it.block.job, (e && e.message) || 'capture failed');
+          warnings.push((e && e.message) || 'capture failed');
+        }
+      }
+    } finally {
+      // Put the shell back as it was, but only if it is still the one this call staged.
+      if (rec.gen === gen) {
+        await barsOn(false);
+        try { await viewportPage(rec.harnessTabId, VPORTS.page.unstage, { gen, sizes }); } catch (e) { /* the pictures are taken */ }
+        try {
+          await viewportPage(rec.harnessTabId, VPORTS.page.scrollFrames, rec.frames.filter((f) => f.ok).map((f) => ({ index: f.index, y: 0 })));
+        } catch (e) { /* the pictures are taken */ }
+      }
+      if (restoreTabId != null) {
+        try { await browser.tabs.update(restoreTabId, { active: true }); } catch (e) { /* ignore */ }
+      }
+    }
+    if (!taken) {
+      throw viewportError('VIEWPORT_CAPTURE_FAILED', 'no viewport could be captured: ' +
+        (firstError || viewportFirstFailure(errors) || (timedOut ? 'it ran out of time before the first picture' : 'unknown cause')));
+    }
+    viewportCheck(run);
+    const dataUrl = await VPORTS.composeImage(layout, pieces, {
+      create: (w, h) => {
+        const canvas = new OffscreenCanvas(w, h);
+        return { canvas, ctx: canvas.getContext('2d') };
+      },
+      toDataUrl: async (canvas, mime, q) => blobToDataURL(await canvas.convertToBlob({ type: mime, quality: q }))
+    }, { format, quality });
+    reply = { dataUrl, format, warnings, closed: false };
+  } catch (e) {
+    failure = e;
+    throw e;
+  } finally {
+    // Not keeping the tab means not keeping it after a failed shot either. It is closed only if this
+    // call still holds it and it is still the tab we built (one the user took over is forgotten,
+    // not closed), and a failure says that it was, since the caller will not see the tab again.
+    if (!(await readKeepViewportTab())) {
+      let closed = false;
+      try { closed = await viewportCloseIfOurs(rec, held); } catch (e) { /* could not tell: it stays open */ }
+      if (closed) {
+        if (reply) reply.closed = true;
+        else if (failure) failure.details = Object.assign({}, failure.details, { closed: true });
+      }
+    }
+    viewportRelease(rec, held);
+  }
+  return reply;
+}
+
+// The first reason a segment could not be taken at all (a frame that failed to load).
+function viewportFirstFailure(errors) {
+  const key = Object.keys(errors)[0];
+  return key ? errors[key].error : null;
+}
+
+// page_act on a harness tab with no frame_id runs the steps in every viewport frame in turn,
+// each with an equal share of what is left of the batch's time, counted from the moment the
+// request came in. A call that waited behind another one and found its time spent does not run:
+// the caller has given up, and a late click would be one nobody asked for. If the share of each
+// frame is under what one step needs (ACT_MIN_STEP_MS), nothing is run (MIRROR_BUDGET). Returns
+// null for any other tab, and for a harness that is not ours any more, which then acts as usual;
+// with expectHarness (the server believes the tab is a harness) the second is an error instead,
+// so a step never lands on a page that is there now.
+async function viewportMirrorAct(tabId, data) {
+  await viewportReady();
+  const expect = data.expectHarness === true;
+  const first = VIEWPORT_HARNESS.get(tabId);
+  if (!first) {
+    if (expect) throw viewportGone(tabId);
+    return null;
+  }
+  const total = Number(data.budgetMs);
+  const deadline = isFinite(total) && total > 0 ? Date.now() + total : null;
+  return viewportSerial(first.sourceTabId, async () => {
+    if (deadline !== null && Date.now() >= deadline) {
+      throw viewportError('VIEWPORT_STALLED', 'this page_act waited behind another call for the viewport tab until its ' +
+        'time was spent, so it was not run');
+    }
+    const rec = VIEWPORT_HARNESS.get(tabId);
+    const lost = () => {
+      if (rec) viewportForget(rec);
+      if (expect) throw viewportGone(tabId);
+      return null;
+    };
+    if (!rec) return lost();
+    const held = viewportHold(rec);
+    try {
+      try {
+        const state = await viewportOwnership(rec);
+        if (state === 'foreign') return lost();
+        if (state === 'revive') await viewportRevive(rec, null, []);
+        await viewportMeasure(rec, 0);
+      } catch (e) {
+        if (e && e.code === 'NOT_A_VIEWPORT_TAB') return lost();
+        throw e;
+      }
+      const plan = VPORTS.mirrorPlan(rec.frames);
+      if (deadline !== null && plan.run.length) {
+        const share = (deadline - Date.now()) / plan.run.length;
+        if (share < ACT_MIN_STEP_MS) {
+          const err = viewportError('MIRROR_BUDGET', 'page_act in ' + plan.run.length + ' viewport frames has only ' +
+            Math.max(0, Math.floor(share / 100) / 10) + ' s for each, and one step takes at least ' + ACT_MIN_STEP_MS / 1000 +
+            ' s, so nothing was run. Pass frame_id to act in one frame, or send fewer steps.');
+          err.details = { frames: plan.run.length, frameRows: plan.run };
+          throw err;
+        }
+      }
+      const mirrored = [];
+      for (let i = 0; i < plan.run.length; i++) {
+        const row = plan.run[i];
+        const share = deadline === null ? undefined : Math.max(0, (deadline - Date.now()) / (plan.run.length - i));
+        const result = await runActSteps(tabId, Object.assign({}, data, share === undefined ? {} : { budgetMs: share }), row.frameId);
+        mirrored.push(Object.assign({}, row, { result }));
+      }
+      return { mirrored, skipped: plan.skipped };
+    } finally { viewportRelease(rec, held); }
+  }, deadline === null ? VIEWPORT_CAPTURE_MS : total);
+}
+
+// The inner viewport of a window's active tab after a resize and that tab's id, {viewport, tabId},
+// or null when it cannot be read (a privileged page, a window that is not laid out).
+async function viewportOfWindow(windowId) {
+  try {
+    const [tab] = await browser.tabs.query({ active: true, windowId });
+    if (!tab) return null;
+    await viewportSleep(250);
+    const res = await VPORTS.within(browser.scripting.executeScript({ target: { tabId: tab.id }, func: VPORTS.page.measureViewport }), 3000, 'measuring the window');
+    const v = res && res[0] && res[0].result;
+    return v && v.w > 0 && v.h > 0 ? { viewport: v, tabId: tab.id } : null;
+  } catch (e) { return null; }
+}
+
+// Calls for one source tab queue up behind each other.
+async function viewportQueueKey(data) {
+  await viewportReady();
+  if (data.harnessTabId != null) {
+    const rec = VIEWPORT_HARNESS.get(data.harnessTabId);
+    return rec ? rec.sourceTabId : 'harness ' + data.harnessTabId;
+  }
+  const tabId = await resolveTabId(data);
+  const rec = VIEWPORT_HARNESS.get(tabId);
+  return rec ? rec.sourceTabId : tabId;
+}
+
+async function handleViewportsAction(id, action, data) {
+  try {
+    switch (action) {
+      case 'viewports.prepare': {
+        const key = await viewportQueueKey(data);
+        sendResponse(id, action, await viewportBounded((run) => viewportSerial(key, () => {
+          viewportCheck(run);
+          return viewportPrepare(data, run);
+        }, VIEWPORT_PREPARE_MS), VIEWPORT_PREPARE_MS, 'the multi-size screenshot setup'));
+        break;
+      }
+      case 'viewports.capture': {
+        const key = await viewportQueueKey(data);
+        sendResponse(id, action, await viewportBounded((run) => viewportSerial(key, () => {
+          viewportCheck(run);
+          return viewportCapture(data, run);
+        }, VIEWPORT_CAPTURE_MS), VIEWPORT_CAPTURE_MS, 'the multi-size capture'));
+        break;
+      }
+      default:
+        sendError(id, 'UNKNOWN_ACTION', `Unknown viewports action: ${action}`);
+    }
+  } catch (error) {
+    // A coded error carries its own full sentence (STALE_TAB included, which the server words).
+    // `details` carries what the server reads beyond the code (a failed capture that closed the tab).
+    if (error.code) sendError(id, error.code, error.message, error.details || {});
+    else sendError(id, 'VIEWPORT_ERROR', 'Multi-size screenshot failed: ' + error.message);
+  }
+}
+
+// After a worker restart, take the registry back from storage.session.
+if (VPORTS) viewportReady();
+// ---- end viewports ----

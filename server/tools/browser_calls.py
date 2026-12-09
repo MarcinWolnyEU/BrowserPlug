@@ -34,6 +34,8 @@ from server.browsers import default_browser as browser_pref
 
 from server.tools.server_facade import ServerFacade
 
+from server.tools.viewport_registry import HarnessRegistry
+
 # The headers of the /mcp request this call arrived on (bound by HttpEndpoints).
 from server.web import request_context
 
@@ -41,8 +43,8 @@ logger = logging.getLogger(__name__)
 
 _REF_RE = re.compile(r'^e\d+$')
 
-#: Wire keys that name a tab or frame of ONE browser.
-_TAB_KEYS = ("tabId", "frameId")
+#: Wire keys that name a tab or frame of ONE browser (`harnessTabId`: a viewport harness tab).
+_TAB_KEYS = ("tabId", "frameId", "harnessTabId")
 
 REFUSED_AFTER_REROUTE = (
     "Not sent: this call names a tab, frame or snapshot ref, and the browser it would "
@@ -91,6 +93,8 @@ class BrowserCalls:
 
     def __init__(self, server: ServerFacade):
         self.server = server
+        # Viewport harness tabs seen in this server's replies (tools/viewport_shot.py).
+        self.harness_tabs = HarnessRegistry()
 
     def record_outcome(self, tool_name: str, outcome: Optional[Dict[str, Any]],
                        call: Optional[Any] = None) -> None:

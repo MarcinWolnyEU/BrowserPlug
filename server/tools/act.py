@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from server.tools.response_hints import check_instead_of_click_hint, shadow_limit_notes, watch_hint
 
+from server.tools.gesture_steps import gesture_bits, gesture_note_lines
 from server.tools.formatting import clean_strings, compact, digest_suffix, fmt_ms, page_state_warning
 from server.tools.validation import MAX_TIMEOUT_MS
 
@@ -18,9 +19,9 @@ from server.tools.validation import MAX_TIMEOUT_MS
 # One step of a page_act sequence. No class docstring on purpose: pydantic would send it as
 # the items description on every tools/list, and the tool description already says it.
 class ActStep(BaseModel):
-    action: str = Field(description="click, fill, select, check, press, hover, scroll or wait")
+    action: str = Field(description="click, fill, select, check, press, hover, scroll, wait, tap, drag, swipe or pinch")
     target: Optional[str] = Field(default=None, description="snapshot ref such as e5, CSS selector or accessible-name text, tried in that order. wait: the CSS selector to wait for")
-    value: Optional[Union[str, bool, int]] = Field(default=None, description="fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset")
+    value: Optional[Union[str, bool, int]] = Field(default=None, description="fill, select: the value; a checkbox takes true or false. check: true or false. press: a key such as Enter or Escape. scroll: top, bottom or a pixel offset. drag, swipe: where to, a target or an offset such as +0,+200 (target is the start). pinch: scale factor, 2 spreads and 0.5 pinches in")
     role: Optional[str] = Field(default=None, description="ARIA role filter for a text target, such as button or link")
     nth: Optional[int] = Field(default=None, description="0-based pick when several elements match")
     within: Optional[str] = Field(default=None, description="only match inside this ref or CSS selector")
@@ -32,7 +33,7 @@ class ActStep(BaseModel):
     gone: Optional[bool] = Field(default=None, description="wait: until target, text or url is ABSENT")
     require_visible: Optional[bool] = Field(default=None, description="wait: the selector must be visible, not just present")
     timeout_ms: Optional[int] = Field(default=None, description="wait: max ms, default 10000")
-    settle_ms: Optional[int] = Field(default=None, description="ms to settle after the step, default 600 for click, else 0")
+    settle_ms: Optional[int] = Field(default=None, description="ms to settle after the step, default 600 for click and tap, else 0")
     watch: Optional[List[str]] = Field(default=None, description="targets whose visible, enabled and value state to report before and after this step")
     count: Optional[List[str]] = Field(default=None, description="CSS selectors to count before and after this step, to see whether a click loaded more")
     continue_on_error: Optional[bool] = Field(default=None, description="run later steps even if this one fails")
@@ -42,16 +43,32 @@ class ActStep(BaseModel):
     def _accept_text_alias(cls, data):
         """Forgiving input: accept `text` as an alias for `value` (fill/select), so an
         agent that passes text="hi" doesn't silently no-op. Non-breaking; `value`
-        stays the advertised field; `text` is only consumed when `value` is absent."""
+        stays the advertised field; `text` is only consumed when `value` is absent.
+        A fractional number for pinch becomes its text."""
         if isinstance(data, dict) and data.get("value") is None and data.get("text") is not None:
             data = dict(data)
             data["value"] = data.pop("text")
+        # A pinch scale such as 0.5 is a JSON number, which `value` (str, bool or int) would
+        # refuse; the extension reads a numeric string the same way.
+        if (isinstance(data, dict) and isinstance(data.get("value"), float)
+                and str(data.get("action", "")).strip().lower() == "pinch"):
+            data = dict(data)
+            data["value"] = repr(data["value"])
         return data
 
 
-def plan_act(steps: List[ActStep], tab_id: Optional[int], frame_id: Optional[int]
-             ) -> Tuple[List[Dict[str, Any]], float, Dict[str, Any]]:
-    """(step dicts, seconds the server will wait, wire data) for a `content.act` request."""
+# The longest a mirrored page_act may take. Below the launcher's whole-call backstop
+# (`launcher/stdio_relay.TOOL_CALL_DEADLINE_SECONDS`, 900 s), which this package never imports;
+# `tests/unit/test_viewport_tools.py` keeps the two in step.
+MAX_MIRRORED_CALL_SECONDS = 840.0
+
+
+def plan_act(steps: List[ActStep], tab_id: Optional[int], frame_id: Optional[int],
+             mirror_frames: int = 1) -> Tuple[List[Dict[str, Any]], float, Dict[str, Any]]:
+    """(step dicts, seconds the server will wait, wire data) for a `content.act` request.
+
+    `mirror_frames` is how many viewport frames the extension will run the steps in, one
+    after the other (a harness tab, no frame_id): the budget covers all of them."""
     step_dicts = []
     wait_budget = 0
     for s in steps:
@@ -80,14 +97,15 @@ def plan_act(steps: List[ActStep], tab_id: Optional[int], frame_id: Optional[int
             # quiesce, which can add up to ~1.5s on top of the settle. Reserve it
             # here or the server gives up first and the whole structured report is
             # lost; precisely the timeout this budget exists to prevent.
-            step_ms = d.get("settle_ms") or (3600 if d.get("action") == "click" else 500)
+            # A tap settles like a click: the extension gives both the same post-step window.
+            step_ms = d.get("settle_ms") or (3600 if d.get("action") in ("click", "tap") else 500)
             if d.get("count") or d.get("watch"):
                 step_ms += 1500      # the caller asked to be measured; pay for it
             # A non-wait step may name its OWN deadline. The server has
             # to be prepared to wait that long, or it gives up before the
             # extension's structured timeout report can even be sent.
             wait_budget += max(step_ms, d.get("timeout_ms") or 0)
-    act_timeout = 20.0 + wait_budget / 1000
+    act_timeout = 20.0 + wait_budget * max(1, mirror_frames) / 1000
     data: Dict[str, Any] = {"steps": step_dicts}
     # Hand the extension the budget WE will wait for, minus a margin,
     # so a step that hangs (a click whose navigation tore down the injected
@@ -162,6 +180,7 @@ def format_act_result(r: Dict[str, Any], step_dicts: List[Dict[str, Any]]
     # page; each one becomes one line here, once, before any is printed.
     r = clean_strings(r)
     head = ("OK" if r.get("ok") else "FAILED")
+    plain_note_shown = False
     lines = [f"{head}: {r.get('completedSteps', 0)}/{r.get('totalSteps', len(step_dicts))} steps completed"]
     if r.get("batchTimedOut"):
         not_run = r.get("notRunSteps") or []
@@ -281,6 +300,7 @@ def format_act_result(r: Dict[str, Any], step_dicts: List[Dict[str, Any]]
                     bits.append(flag)
             if res.get("ambiguous"):
                 bits.append(f"AMBIGUOUS ({res.get('candidates')} matches; acted on the first actionable one; use nth/within to pin)")
+            bits.extend(gesture_bits(kind, res))
             # A click aimed at a toggle reports the control's actual
             # post-settle state, so "ok" never has to be taken on trust.
             ctl = res.get("control")
@@ -325,6 +345,8 @@ def format_act_result(r: Dict[str, Any], step_dicts: List[Dict[str, Any]]
             if res.get("urlAfter") and res.get("urlChanged"):
                 bits.append(f"now at {res['urlAfter']}")
             lines.append(f"Step {i} {kind}: ok" + (f" — {'; '.join(b for b in bits if b)}" if any(bits) else ""))
+            note_lines, plain_note_shown = gesture_note_lines(res, plain_note_shown)
+            lines.extend(note_lines)
             if kind == "wait" and _sent_gone(step_dicts, i):
                 # An absence found while a limit was hit may be false: the element can be in
                 # what the walk did not read.

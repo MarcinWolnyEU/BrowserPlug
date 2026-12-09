@@ -1,0 +1,618 @@
+{
+ "generatedBy": "python: server.tools.viewport_tiling.plan_tiling over the tiles in \"frames\" (CSS px), layout = Layout.to_wire(); regenerate when the planner changes",
+ "cases": [
+  {
+   "name": "phone 5000 and desktop 2500, full page",
+   "fullPage": true,
+   "frames": [
+    {
+     "index": 0,
+     "w": 375,
+     "h": 812,
+     "contentHeight": 5000
+    },
+    {
+     "index": 1,
+     "w": 1280,
+     "h": 800,
+     "contentHeight": 2500
+    }
+   ],
+   "layout": {
+    "scale": 0.5559218463700992,
+    "width": 1135,
+    "height": 1407,
+    "tiles": [
+     {
+      "index": 0,
+      "caption": {
+       "x": 0,
+       "y": 0,
+       "w": 418,
+       "h": 18,
+       "text": "A 375x812"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 2500,
+        "dstX": 0,
+        "dstY": 18,
+        "dstW": 208,
+        "dstH": 1389
+       },
+       {
+        "srcY": 2500,
+        "srcH": 2500,
+        "dstX": 210,
+        "dstY": 18,
+        "dstW": 208,
+        "dstH": 1389
+       }
+      ]
+     },
+     {
+      "index": 1,
+      "caption": {
+       "x": 424,
+       "y": 0,
+       "w": 711,
+       "h": 18,
+       "text": "B 1280x800"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 2500,
+        "dstX": 424,
+        "dstY": 18,
+        "dstW": 711,
+        "dstH": 1389
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "three sizes, 3000, 6000 and the 20000 cap",
+   "fullPage": true,
+   "frames": [
+    {
+     "index": 0,
+     "w": 375,
+     "h": 812,
+     "contentHeight": 3000
+    },
+    {
+     "index": 1,
+     "w": 768,
+     "h": 1024,
+     "contentHeight": 6000
+    },
+    {
+     "index": 2,
+     "w": 1280,
+     "h": 800,
+     "contentHeight": 25000
+    }
+   ],
+   "layout": {
+    "scale": 0.22055106754926765,
+    "width": 1134,
+    "height": 1408,
+    "tiles": [
+     {
+      "index": 0,
+      "caption": {
+       "x": 0,
+       "y": 0,
+       "w": 250,
+       "h": 18,
+       "text": "A 375x812"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 1000,
+        "dstX": 0,
+        "dstY": 18,
+        "dstW": 82,
+        "dstH": 220
+       },
+       {
+        "srcY": 1000,
+        "srcH": 1000,
+        "dstX": 84,
+        "dstY": 18,
+        "dstW": 82,
+        "dstH": 220
+       },
+       {
+        "srcY": 2000,
+        "srcH": 1000,
+        "dstX": 168,
+        "dstY": 18,
+        "dstW": 82,
+        "dstH": 220
+       }
+      ]
+     },
+     {
+      "index": 1,
+      "caption": {
+       "x": 256,
+       "y": 0,
+       "w": 853,
+       "h": 18,
+       "text": "B 768x1024"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 1200,
+        "dstX": 256,
+        "dstY": 18,
+        "dstW": 169,
+        "dstH": 264
+       },
+       {
+        "srcY": 1200,
+        "srcH": 1200,
+        "dstX": 427,
+        "dstY": 18,
+        "dstW": 169,
+        "dstH": 264
+       },
+       {
+        "srcY": 2400,
+        "srcH": 1200,
+        "dstX": 598,
+        "dstY": 18,
+        "dstW": 169,
+        "dstH": 264
+       },
+       {
+        "srcY": 3600,
+        "srcH": 1200,
+        "dstX": 769,
+        "dstY": 18,
+        "dstW": 169,
+        "dstH": 264
+       },
+       {
+        "srcY": 4800,
+        "srcH": 1200,
+        "dstX": 940,
+        "dstY": 18,
+        "dstW": 169,
+        "dstH": 264
+       }
+      ]
+     },
+     {
+      "index": 2,
+      "caption": {
+       "x": 0,
+       "y": 288,
+       "w": 1134,
+       "h": 18,
+       "text": "C 1280x800"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 5000,
+        "dstX": 0,
+        "dstY": 306,
+        "dstW": 282,
+        "dstH": 1102
+       },
+       {
+        "srcY": 5000,
+        "srcH": 5000,
+        "dstX": 284,
+        "dstY": 306,
+        "dstW": 282,
+        "dstH": 1102
+       },
+       {
+        "srcY": 10000,
+        "srcH": 5000,
+        "dstX": 568,
+        "dstY": 306,
+        "dstW": 282,
+        "dstH": 1102
+       },
+       {
+        "srcY": 15000,
+        "srcH": 5000,
+        "dstX": 852,
+        "dstY": 306,
+        "dstW": 282,
+        "dstH": 1102
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "eight sizes, 6000 tall",
+   "fullPage": true,
+   "frames": [
+    {
+     "index": 0,
+     "w": 375,
+     "h": 812,
+     "contentHeight": 6000
+    },
+    {
+     "index": 1,
+     "w": 414,
+     "h": 896,
+     "contentHeight": 6000
+    },
+    {
+     "index": 2,
+     "w": 768,
+     "h": 1024,
+     "contentHeight": 6000
+    },
+    {
+     "index": 3,
+     "w": 1024,
+     "h": 768,
+     "contentHeight": 6000
+    },
+    {
+     "index": 4,
+     "w": 1280,
+     "h": 800,
+     "contentHeight": 6000
+    },
+    {
+     "index": 5,
+     "w": 1440,
+     "h": 900,
+     "contentHeight": 6000
+    },
+    {
+     "index": 6,
+     "w": 1920,
+     "h": 1080,
+     "contentHeight": 6000
+    },
+    {
+     "index": 7,
+     "w": 320,
+     "h": 568,
+     "contentHeight": 6000
+    }
+   ],
+   "layout": {
+    "scale": 0.18376812189894562,
+    "width": 1424,
+    "height": 1120,
+    "tiles": [
+     {
+      "index": 0,
+      "caption": {
+       "x": 0,
+       "y": 0,
+       "w": 68,
+       "h": 18,
+       "text": "A 375x812"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 6000,
+        "dstX": 0,
+        "dstY": 18,
+        "dstW": 68,
+        "dstH": 1102
+       }
+      ]
+     },
+     {
+      "index": 1,
+      "caption": {
+       "x": 74,
+       "y": 0,
+       "w": 76,
+       "h": 18,
+       "text": "B 414x896"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 6000,
+        "dstX": 74,
+        "dstY": 18,
+        "dstW": 76,
+        "dstH": 1102
+       }
+      ]
+     },
+     {
+      "index": 2,
+      "caption": {
+       "x": 156,
+       "y": 0,
+       "w": 141,
+       "h": 18,
+       "text": "C 768x1024"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 6000,
+        "dstX": 156,
+        "dstY": 18,
+        "dstW": 141,
+        "dstH": 1102
+       }
+      ]
+     },
+     {
+      "index": 3,
+      "caption": {
+       "x": 303,
+       "y": 0,
+       "w": 188,
+       "h": 18,
+       "text": "D 1024x768"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 6000,
+        "dstX": 303,
+        "dstY": 18,
+        "dstW": 188,
+        "dstH": 1102
+       }
+      ]
+     },
+     {
+      "index": 4,
+      "caption": {
+       "x": 497,
+       "y": 0,
+       "w": 235,
+       "h": 18,
+       "text": "E 1280x800"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 6000,
+        "dstX": 497,
+        "dstY": 18,
+        "dstW": 235,
+        "dstH": 1102
+       }
+      ]
+     },
+     {
+      "index": 5,
+      "caption": {
+       "x": 738,
+       "y": 0,
+       "w": 264,
+       "h": 18,
+       "text": "F 1440x900"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 6000,
+        "dstX": 738,
+        "dstY": 18,
+        "dstW": 264,
+        "dstH": 1102
+       }
+      ]
+     },
+     {
+      "index": 6,
+      "caption": {
+       "x": 1008,
+       "y": 0,
+       "w": 352,
+       "h": 18,
+       "text": "G 1920x1080"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 6000,
+        "dstX": 1008,
+        "dstY": 18,
+        "dstW": 352,
+        "dstH": 1102
+       }
+      ]
+     },
+     {
+      "index": 7,
+      "caption": {
+       "x": 1366,
+       "y": 0,
+       "w": 58,
+       "h": 18,
+       "text": "H 320x568"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 6000,
+        "dstX": 1366,
+        "dstY": 18,
+        "dstW": 58,
+        "dstH": 1102
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "three sizes, viewport only",
+   "fullPage": false,
+   "frames": [
+    {
+     "index": 0,
+     "w": 375,
+     "h": 812,
+     "contentHeight": 812
+    },
+    {
+     "index": 1,
+     "w": 768,
+     "h": 1024,
+     "contentHeight": 1024
+    },
+    {
+     "index": 2,
+     "w": 1280,
+     "h": 800,
+     "contentHeight": 800
+    }
+   ],
+   "layout": {
+    "scale": 0.8163996215375033,
+    "width": 1044,
+    "height": 1530,
+    "tiles": [
+     {
+      "index": 0,
+      "caption": {
+       "x": 0,
+       "y": 0,
+       "w": 306,
+       "h": 18,
+       "text": "A 375x812"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 812,
+        "dstX": 0,
+        "dstY": 18,
+        "dstW": 306,
+        "dstH": 662
+       }
+      ]
+     },
+     {
+      "index": 1,
+      "caption": {
+       "x": 312,
+       "y": 0,
+       "w": 626,
+       "h": 18,
+       "text": "B 768x1024"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 1024,
+        "dstX": 312,
+        "dstY": 18,
+        "dstW": 626,
+        "dstH": 835
+       }
+      ]
+     },
+     {
+      "index": 2,
+      "caption": {
+       "x": 0,
+       "y": 859,
+       "w": 1044,
+       "h": 18,
+       "text": "C 1280x800"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 800,
+        "dstX": 0,
+        "dstY": 877,
+        "dstW": 1044,
+        "dstH": 653
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "full page of pages shorter than their frame",
+   "fullPage": true,
+   "frames": [
+    {
+     "index": 0,
+     "w": 375,
+     "h": 812,
+     "contentHeight": 300
+    },
+    {
+     "index": 1,
+     "w": 1280,
+     "h": 800,
+     "contentHeight": 500
+    }
+   ],
+   "layout": {
+    "scale": 0.9631419939567408,
+    "width": 1599,
+    "height": 800,
+    "tiles": [
+     {
+      "index": 0,
+      "caption": {
+       "x": 0,
+       "y": 0,
+       "w": 361,
+       "h": 18,
+       "text": "A 375x812"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 812,
+        "dstX": 0,
+        "dstY": 18,
+        "dstW": 361,
+        "dstH": 782
+       }
+      ]
+     },
+     {
+      "index": 1,
+      "caption": {
+       "x": 367,
+       "y": 0,
+       "w": 1232,
+       "h": 18,
+       "text": "B 1280x800"
+      },
+      "segments": [
+       {
+        "srcY": 0,
+        "srcH": 800,
+        "dstX": 367,
+        "dstY": 18,
+        "dstW": 1232,
+        "dstH": 770
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

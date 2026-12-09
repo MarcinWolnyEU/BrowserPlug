@@ -23,6 +23,8 @@ from server.tools.browser_calls import BrowserCalls, proxy_error
 from server.tools import browser_proxy, tor_proxy, wait_report
 from server.tools.formatting import fmt_last_access, one_line
 from server.tools.response_hints import incognito_hint, missing_url_text
+from server.tools.viewport_registry import browser_key
+from server.tools.viewport_reply import window_viewport_text
 
 
 class TabInfo(TypedDict, total=False):
@@ -417,6 +419,10 @@ def make_tabs_tool(calls: BrowserCalls) -> Callable[..., Any]:
 
         elif action == "close":
             if window_id is not None and tab_id is None:
+                # A viewport harness in that window is NOT forgotten here: the `prepare` reply
+                # names no window for it, so the server cannot know which entries went. The next
+                # use of its tab id meets NOT_A_VIEWPORT_TAB (or STALE_TAB), which drops the entry,
+                # and a screenshot of it falls through to an ordinary one.
                 response = await calls.request("windows.close", {"windowId": window_id})
                 err = calls.error_of(response)
                 return fail(f"Error closing window {window_id}: {err}") if err else f"Closed window {window_id}"
@@ -424,7 +430,11 @@ def make_tabs_tool(calls: BrowserCalls) -> Callable[..., Any]:
                 return invalid('Error: action="close" needs tab_id (or window_id to close a window)')
             response = await calls.request("tabs.close", {"tabId": tab_id})
             err = calls.error_of(response)
-            return fail(f"Error closing tab {tab_id}: {err}") if err else f"Closed tab {tab_id}"
+            if err:
+                return fail(f"Error closing tab {tab_id}: {err}")
+            # A viewport harness tab the server remembered is gone with it.
+            calls.harness_tabs.forget(browser_key(calls), tab_id)
+            return f"Closed tab {tab_id}"
 
         elif action == "activate":
             if tab_id is None:
@@ -454,8 +464,16 @@ def make_tabs_tool(calls: BrowserCalls) -> Callable[..., Any]:
             if err:
                 return fail(f"Error updating window {wid}: {err}")
             w = response["data"].get("window", {}) or {}
+            inner = response["data"].get("viewport")
+            # The extension names the window's active tab: the tab the viewport was measured in.
+            inner_tab = response["data"].get("tabId")
+            if inner_tab is None and isinstance(inner, dict):
+                inner_tab = inner.get("tabId")
+            if isinstance(inner_tab, bool) or not isinstance(inner_tab, int):
+                inner_tab = None
             return (f"Window {wid} updated: state={w.get('state', state or 'normal')}, "
-                    f"{w.get('width', '?')}x{w.get('height', '?')}")
+                    f"{w.get('width', '?')}x{w.get('height', '?')}"
+                    + window_viewport_text(inner, width, height, inner_tab, w))
 
         return invalid(f'Error: unknown action "{action}" (use list | active | find | open | close | activate | window | routing)')
 

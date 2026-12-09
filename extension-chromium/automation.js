@@ -18,6 +18,8 @@
  * v2: single-shot waitCheck (background orchestrates waits so they survive
  * navigations), target/nth/within/enabled_only disambiguation, snapshot dedupe
  * + forms mode, pageState diagnostics, press/hover/scroll, fill handles <select>.
+ * Gestures (tap, drag, swipe, pinch) send synthetic pointer, touch, mouse and drag events;
+ * see the "gestures" section.
  *
  * Two later additions, both about not reporting a plausible falsehood:
  *   snapshot mode:"records" extracts repeated listing cards with every field
@@ -2841,6 +2843,652 @@
     return { ok: true, scrollY: Math.round(window.scrollY), maxScrollY: Math.max(0, document.documentElement.scrollHeight - window.innerHeight) };
   };
 
+  // ---- gestures: tap, drag, swipe, pinch -------------------------------------
+  // Synthetic (isTrusted: false) pointer, touch, mouse and drag events aimed at the
+  // element's on-screen centre. They reach page scripts only: nothing here scrolls or
+  // zooms the page, and a step that changed nothing says so (NO_EFFECT_NOTE).
+  //
+  // Touch events need constructors Firefox desktop does not have (no Touch, no TouchEvent,
+  // and document.createEvent('TouchEvent') throws). They are looked up at run time, never
+  // by engine name: where they are missing, or are the stand-ins BrowserPlug's own touch
+  // faking installs in a page (marked __browserplugFake), a plain Event gets touches,
+  // targetTouches and changedTouches as arrays of plain touch objects, which is all a
+  // handler reading e.touches[0].clientX needs.
+  const GESTURE_STEPS = 10;
+  const GESTURE_STEP_MS = 25;
+  const PLAIN_TOUCH_NOTE = 'touch events sent as plain Events (no TouchEvent in this browser)';
+  const NO_EFFECT_NOTE = 'synthetic gestures reach page scripts only; they do not scroll or zoom the page natively';
+  const FAST_PACE_NOTE = "the tab is in the background, so the gesture's events are milliseconds apart; a page that measures swipe speed sees a flick";
+  const OFFSET_RE = /^[+-]?\d+,\s*[+-]?\d+$/;
+  // Touch identifiers and pointer ids start high and rise, so a gesture never reuses the
+  // id of the mouse (0 or 1) or of an earlier gesture.
+  let gesturePointerSeq = 1000;
+
+  // Pacing between the events of a gesture. In a visible tab a timer spaces them as a finger
+  // would (a swipe takes about 250 ms, which velocity-based handlers read). A background tab,
+  // which is where the viewport harness lives, has its timers clamped (Firefox: about 1 s),
+  // so there a gesture would take ten seconds; a message-port round trip is not clamped and
+  // still gives the page a macrotask between events. The events' own timestamps come from the
+  // browser and cannot be set, so a hidden tab's gesture reads as instantaneous.
+  function macrotask() {
+    return new Promise(function (resolve) {
+      if (typeof MessageChannel !== 'function') { setTimeout(resolve, 0); return; }
+      const ch = new MessageChannel();
+      ch.port1.onmessage = function () { try { ch.port1.close(); } catch (e) { /* ignore */ } resolve(); };
+      ch.port2.postMessage(0);
+    });
+  }
+  // Set when a pause ran the hidden-tab way, so the step can say its events were not spaced in time.
+  let gestureFast = false;
+  function gesturePause(ms) {
+    if (document.hidden) { gestureFast = true; return macrotask(); }
+    return sleep(ms);
+  }
+
+  function nativeTouchUsable() {
+    const T = window.Touch;
+    const TE = window.TouchEvent;
+    if (typeof T !== 'function' || typeof TE !== 'function') return false;
+    if (T.__browserplugFake === true || TE.__browserplugFake === true) return false;
+    try {
+      const t = new T({ identifier: 1, target: document.documentElement });
+      new TE('touchstart', { touches: [t], targetTouches: [t], changedTouches: [t] });
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // Sets a property on an event so PAGE scripts see it. In Firefox's content-script world
+  // an expando on the event is visible to the extension only; the page reads the unwrapped
+  // object, so the value is cloned into the page's side. Elsewhere (Chromium's isolated
+  // world, jsdom) a plain defineProperty is enough.
+  function setOnEvent(ev, name, value) {
+    let raw = null;
+    try { raw = ev.wrappedJSObject; } catch (e) { raw = null; }
+    if (raw && typeof cloneInto === 'function') {
+      raw[name] = cloneInto(value, window, { wrapReflectors: true });
+      return;
+    }
+    Object.defineProperty(ev, name, { value: value, enumerable: true, configurable: true });
+  }
+
+  function gesturePointerEvent(type, x, y, o) {
+    const init = {
+      bubbles: true, cancelable: !/(enter|leave)$/.test(type), composed: true, view: window,
+      clientX: x, clientY: y, screenX: x + (window.screenX || 0), screenY: y + (window.screenY || 0),
+      button: /^pointer(down|up)$/.test(type) ? 0 : -1, buttons: o.buttons, pointerId: o.id, pointerType: o.type,
+      isPrimary: o.primary, width: 1, height: 1, pressure: o.pressure
+    };
+    try { return new PointerEvent(type, init); } catch (e) { /* no PointerEvent: a mouse event wearing its fields */ }
+    const ev = new MouseEvent(type, init);
+    for (const k of ['pointerId', 'pointerType', 'isPrimary', 'width', 'height', 'pressure']) {
+      Object.defineProperty(ev, k, { value: init[k], enumerable: true, configurable: true });
+    }
+    return ev;
+  }
+
+  function gestureMouseEvent(type, x, y, buttons, detail) {
+    return new MouseEvent(type, {
+      bubbles: true, cancelable: true, composed: true, view: window,
+      clientX: x, clientY: y, screenX: x + (window.screenX || 0), screenY: y + (window.screenY || 0),
+      button: 0, buttons: buttons, detail: detail || 0
+    });
+  }
+
+  // One finger as the Touch object a TouchEvent takes, or as the plain object the
+  // fallback hands to handlers.
+  function touchFinger(native, target, id, x, y) {
+    const base = {
+      identifier: id, target: target, clientX: x, clientY: y,
+      pageX: x + (window.scrollX || 0), pageY: y + (window.scrollY || 0),
+      screenX: x + (window.screenX || 0), screenY: y + (window.screenY || 0),
+      radiusX: 1, radiusY: 1, force: 0.5
+    };
+    if (native) return new window.Touch(Object.assign({ rotationAngle: 0 }, base));
+    return base;
+  }
+
+  // Dispatches one touch event. `active` is every finger on the screen once the event is
+  // done (empty after a touchend), `changed` the fingers this event is about. Returns
+  // false when a page handler cancelled it.
+  function sendTouch(type, target, native, active, changed) {
+    let ev;
+    if (native) {
+      ev = new window.TouchEvent(type, {
+        bubbles: true, cancelable: true, composed: true, view: window,
+        touches: active, targetTouches: active, changedTouches: changed
+      });
+    } else {
+      ev = new Event(type, { bubbles: true, cancelable: true, composed: true });
+      setOnEvent(ev, 'touches', active);
+      setOnEvent(ev, 'targetTouches', active);
+      setOnEvent(ev, 'changedTouches', changed);
+    }
+    return target.dispatchEvent(ev);
+  }
+
+  // Where a point lands, but only on a page that has layout: a real engine answers for
+  // (0,0), while jsdom or an unpainted window answers null for every point, which would
+  // read as "nothing is there" (the same probe `reachability` makes).
+  function hasLayout() {
+    if (typeof document.elementFromPoint !== 'function') return false;
+    try {
+      const p = document.elementFromPoint(0, 0);
+      return p !== undefined && p !== null;
+    } catch (e) { return false; }
+  }
+
+  function elementAt(layout, x, y, home, fallback) {
+    if (!layout || x < 0 || y < 0 || x >= (window.innerWidth || 0) || y >= (window.innerHeight || 0)) return fallback;
+    try {
+      const tree = rootOf(home);
+      const hit = (typeof tree.elementFromPoint === 'function' ? tree : document).elementFromPoint(x, y);
+      return hit || fallback;
+    } catch (e) { return fallback; }
+  }
+
+  // What receives the events for a gesture that starts at the element's centre: the
+  // element under that point when it is the target or inside it (a real finger lands on
+  // the innermost element), otherwise the target itself. An element painted on top is
+  // reported but never blocks the gesture; like click, this is diagnosis, not a gate.
+  function gestureStart(el, x, y, layout, notes) {
+    const hit = elementAt(layout, x, y, el, el);
+    if (hit === el || deepContains(el, hit)) return hit;
+    if (!deepContains(hit, el)) {
+      notes.push('another element is painted over the centre of the target (' + roleOf(hit) + ' "' +
+        accessibleName(hit).slice(0, 60) + '"); the events were sent to the target itself');
+    }
+    return el;
+  }
+
+  function gestureWatch(target) {
+    const roots = shadowTreesIn(document);
+    const before = { url: location.href, dialogs: dialogCount(roots), active: activeDeep(), expanded: attrOf(target, 'aria-expanded') };
+    const w = { mutations: 0, childList: 0, attributes: 0, added: 0, removed: 0 };
+    const count = function (nodes) {
+      let n = 0;
+      for (let i = 0; i < nodes.length; i++) if (nodes[i] && nodes[i].nodeType === 1) n++;
+      return n;
+    };
+    const mo = new MutationObserver(function (list) {
+      w.mutations += list.length;
+      for (const m of list) {
+        if (m.type === 'childList') {
+          w.childList++;
+          w.added += count(m.addedNodes);
+          w.removed += count(m.removedNodes);
+        } else w.attributes++;
+      }
+    });
+    const opts = { childList: true, subtree: true, attributes: true };
+    mo.observe(document.documentElement, opts);
+    for (let r = 0; r < roots.length; r++) {
+      try { mo.observe(roots[r].root, opts); } catch (e) { /* ignore */ }
+    }
+    let out = null;
+    return {
+      // Idempotent: the caller closes it in a finally block and reads it afterwards.
+      finish: function () {
+        if (out) return out;
+        mo.disconnect();
+        const after = { url: location.href, dialogs: dialogCount(shadowTreesIn(document, true)), active: activeDeep(), expanded: attrOf(target, 'aria-expanded') };
+        const urlChanged = before.url !== after.url;
+        const dialogOpened = after.dialogs > before.dialogs;
+        out = {
+          domChanged: w.mutations > 0 || urlChanged || before.dialogs !== after.dialogs || before.active !== after.active,
+          urlChanged: urlChanged,
+          dialogOpened: dialogOpened,
+          expandedChanged: before.expanded !== after.expanded,
+          mutations: w.mutations,
+          structuralChange: w.childList > 0 || urlChanged || dialogOpened,
+          mutationBreakdown: { childList: w.childList, attributes: w.attributes },
+          nodesAdded: w.added,
+          nodesRemoved: w.removed
+        };
+        return out;
+      }
+    };
+  }
+
+  function hasTargetArg(a) { return !!(a.target || a.ref || a.selector || a.text); }
+
+  function gestureExample(kind, fields) {
+    return 'page_act(tab_id=5, steps=[{"action": "' + kind + '", ' + fields + '}])';
+  }
+
+  // Resolves the element a gesture acts on, the way click does (first actionable visible
+  // match, ambiguity reported). {fail} is a finished ok:false result.
+  function gestureTarget(args, needEnabled) {
+    gestureFast = false;       // every gesture starts here; the pause that follows sets it again
+    const matched = resolveAll(args);
+    if (matched.length === 0) {
+      const state = pageState();
+      const res = { ok: false, error: staleRefHint(args) || 'No element matched', target: targetEcho(args) };
+      if (!state.painted) res.pageState = state;
+      return { fail: res };
+    }
+    const visible = matched.filter(isVisible);
+    const actionable = visible.filter(isEnabled);
+    const el = actionable[0] || visible[0] || matched[0];
+    if (!isVisible(el)) {
+      const state = pageState();
+      const res = { ok: false, error: state.painted ? 'Element is not visible' : 'Element has no box because the page is not painted', target: describe(el), candidates: matched.length };
+      if (!state.painted) res.pageState = state;
+      return { fail: res };
+    }
+    if (needEnabled && !isEnabled(el)) {
+      return { fail: { ok: false, error: 'Element is disabled', target: describe(el), candidates: matched.length } };
+    }
+    try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) { /* ignore */ }
+    return { el: el, ambiguous: actionable.length > 1, candidates: actionable.length || visible.length };
+  }
+
+  function centreOf(el) {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+  }
+
+  // The part of a result every gesture shares: the target and how it was chosen, the
+  // change report, and the notes the server prints under the step.
+  function gestureResult(verb, picked, report, notes, native, extra) {
+    const res = Object.assign({
+      ok: true,
+      target: describe(picked.el),
+      ambiguous: picked.ambiguous,
+      candidates: picked.candidates
+    }, report, extra);
+    res[verb] = true;
+    if (native === false) {
+      res.touchEvents = 'plain';
+      notes.unshift(PLAIN_TOUCH_NOTE);
+    } else if (native === true) {
+      res.touchEvents = 'native';
+    }
+    // A moved focus alone is not an effect worth reporting (every tap on a button moves it).
+    const effect = report.mutations > 0 || report.urlChanged || report.dialogOpened || report.expandedChanged ||
+      res.controlChanged || (res.dnd && res.dnd.dropped);
+    if (!effect) notes.push(NO_EFFECT_NOTE);
+    // A tap has no movement for a page to time; the others do.
+    if (gestureFast && verb !== 'tapped') notes.push(FAST_PACE_NOTE);
+    if (notes.length) res.notes = notes;
+    return res;
+  }
+
+  // ---- tap ----
+  self.tap = async function (args) {
+    args = args || {};
+    if (!hasTargetArg(args)) {
+      return { ok: false, error: 'tap needs a target: a ref from page_snapshot, a CSS selector or visible text. Example: ' +
+        gestureExample('tap', '"target": "e12"') };
+    }
+    const picked = gestureTarget(args, true);
+    if (picked.fail) return picked.fail;
+    const el = picked.el;
+    const notes = [];
+    const layout = hasLayout();
+    const c = centreOf(el);
+    const T = gestureStart(el, c.x, c.y, layout, notes);
+    const native = nativeTouchUsable();
+    const id = gesturePointerSeq++;
+    const touch = { id: id, type: 'touch', primary: true };
+    const finger = touchFinger(native, T, id, c.x, c.y);
+    let ctl = controlFor(T);
+    const checkedBefore = (ctl && ctl.el) ? readChecked(ctl) : undefined;
+    const watch = gestureWatch(T);
+    let suppressed = null;
+    try {
+      const pe = (type, buttons, pressure) =>
+        T.dispatchEvent(gesturePointerEvent(type, c.x, c.y, Object.assign({ buttons: buttons, pressure: pressure }, touch)));
+      pe('pointerover', 0, 0);
+      pe('pointerenter', 0, 0);
+      const pointerDownOk = pe('pointerdown', 1, 0.5);
+      const startOk = sendTouch('touchstart', T, native, [finger], [finger]);
+      await gesturePause(20);
+      pe('pointerup', 0, 0);
+      const endOk = sendTouch('touchend', T, native, [], [finger]);
+      pe('pointerout', 0, 0);
+      pe('pointerleave', 0, 0);
+      // Browsers synthesize the mouse events and the click after a tap, unless the page
+      // cancelled touchstart or touchend. A cancelled pointerdown only drops the mouse
+      // events that stand between, not the click.
+      if (startOk && endOk) {
+        if (pointerDownOk) {
+          T.dispatchEvent(gestureMouseEvent('mousemove', c.x, c.y, 0, 0));
+          const downOk = T.dispatchEvent(gestureMouseEvent('mousedown', c.x, c.y, 1, 1));
+          if (downOk) {
+            try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { /* ignore */ } }
+          }
+          T.dispatchEvent(gestureMouseEvent('mouseup', c.x, c.y, 0, 1));
+        }
+        T.dispatchEvent(gestureMouseEvent('click', c.x, c.y, 0, 1));
+      } else {
+        suppressed = startOk ? 'touchend' : 'touchstart';
+      }
+      await gesturePause(70);
+      if (ctl && ctl.el) {
+        ctl = refreshControl(ctl, T);
+        let now = readChecked(ctl);
+        if (now === checkedBefore && !suppressed) {
+          for (const d of [80, 120, 200]) {
+            await gesturePause(d);
+            ctl = refreshControl(ctl, T);
+            now = readChecked(ctl);
+            if (now !== checkedBefore) break;
+          }
+        }
+      }
+    } finally {
+      watch.finish();
+    }
+    const report = watch.finish();
+    const extra = {};
+    if (ctl && ctl.el) {
+      const checkedAfter = ctl.el.isConnected ? readChecked(ctl) : undefined;
+      extra.control = {
+        ref: refFor(ctl.el), kind: ctl.kind, via: ctl.via, role: roleOf(ctl.el),
+        name: accessibleName(ctl.el).slice(0, 80),
+        checkedBefore: checkedBefore, checked: checkedAfter,
+        checkedChanged: checkedAfter !== undefined && checkedAfter !== checkedBefore
+      };
+      extra.controlChanged = extra.control.checkedChanged;
+    }
+    if (suppressed) {
+      notes.push('the page cancelled ' + suppressed + ', so no mouse events or click followed (as in a browser)');
+    }
+    return gestureResult('tapped', picked, report, notes, native, extra);
+  };
+
+  // ---- drag and swipe ----
+  // The value of a drag or swipe: an offset in CSS px from the start, or a target.
+  function parseMoveValue(kind, raw) {
+    const s = (raw === undefined || raw === null) ? '' : String(raw).trim();
+    const example = kind === 'drag'
+      ? gestureExample('drag', '"target": "e12", "value": "e30"')
+      : gestureExample('swipe', '"target": "e12", "value": "-300,+0"');
+    if (!s) {
+      return { error: kind + ' needs a destination in "value": a target (ref, selector or text) or an offset in CSS px ' +
+        'such as "+0,+200" or "-300,+0". Example: ' + example };
+    }
+    if (OFFSET_RE.test(s)) {
+      const parts = s.split(',');
+      const dx = parseInt(parts[0], 10);
+      const dy = parseInt(parts[1], 10);
+      if (dx === 0 && dy === 0) {
+        return { error: kind + ' offset "' + s + '" moves nothing. Give a distance in CSS px, e.g. "+0,+200". Example: ' + example };
+      }
+      return { offset: { dx: dx, dy: dy } };
+    }
+    return { target: s };
+  }
+
+  // A minimal DataTransfer for a page whose engine has no constructor for it (jsdom).
+  function stubDataTransfer() {
+    const store = {};
+    const dt = {
+      dropEffect: 'none', effectAllowed: 'uninitialized', files: [], items: [],
+      setData: function (type, data) { store[type] = String(data); },
+      getData: function (type) { return Object.prototype.hasOwnProperty.call(store, type) ? store[type] : ''; },
+      clearData: function (type) { if (type === undefined) { for (const k in store) delete store[k]; } else delete store[type]; },
+      setDragImage: function () {}
+    };
+    Object.defineProperty(dt, 'types', { enumerable: true, get: function () { return Object.keys(store); } });
+    return dt;
+  }
+
+  function makeDataTransfer() {
+    try { if (typeof DataTransfer === 'function') return new DataTransfer(); } catch (e) { /* use the stub */ }
+    return stubDataTransfer();
+  }
+
+  function dragEvent(type, x, y, dt, related) {
+    const init = {
+      bubbles: true, cancelable: type !== 'dragleave' && type !== 'dragend', composed: true, view: window,
+      clientX: x, clientY: y, screenX: x + (window.screenX || 0), screenY: y + (window.screenY || 0),
+      button: 0, buttons: type === 'dragend' || type === 'drop' ? 0 : 1, relatedTarget: related || null, dataTransfer: dt
+    };
+    try { if (typeof DragEvent === 'function') return new DragEvent(type, init); } catch (e) { /* mouse event below */ }
+    const ev = new MouseEvent(type, init);
+    setOnEvent(ev, 'dataTransfer', dt);
+    return ev;
+  }
+
+  function defaultDropEffect(dt) {
+    const a = String(dt.effectAllowed || '');
+    if (a === 'none') return 'none';
+    if (a === 'copy' || a === 'copyLink' || a === 'copyMove') return 'copy';
+    if (a === 'link') return 'link';
+    return 'move';
+  }
+
+  async function runMove(kind, args) {
+    args = args || {};
+    const touch = kind === 'swipe';
+    if (!hasTargetArg(args)) {
+      return { ok: false, error: kind + ' needs a target: a ref from page_snapshot, a CSS selector or visible text. Example: ' +
+        (kind === 'drag' ? gestureExample('drag', '"target": "e12", "value": "e30"') : gestureExample('swipe', '"target": "e12", "value": "-300,+0"')) };
+    }
+    const dest = parseMoveValue(kind, args.value);
+    if (dest.error) return { ok: false, error: dest.error, target: targetEcho(args) };
+    const picked = gestureTarget(args, false);
+    if (picked.fail) return picked.fail;
+    const el = picked.el;
+    const notes = [];
+    const layout = hasLayout();
+    const s = centreOf(el);
+    let destEl = null;
+    let ex;
+    let ey;
+    if (dest.offset) {
+      ex = s.x + dest.offset.dx;
+      ey = s.y + dest.offset.dy;
+    } else {
+      // The destination is resolved on its own, without the step's `within`: a drop zone
+      // is often outside the container the source was picked in.
+      const found = resolveAll({ target: dest.target });
+      if (found.length === 0) {
+        return { ok: false, target: describe(el),
+          error: staleRefHint({ target: dest.target }) ||
+            kind + ' destination "' + dest.target + '" matched no element. A destination is a ref, a CSS selector, ' +
+            'visible text or an offset such as "+0,+200". Re-run page_snapshot if the page changed.' };
+      }
+      const visible = found.filter(isVisible);
+      destEl = visible[0] || found[0];
+      if (!visible.length) {
+        return { ok: false, target: describe(el), error: kind + ' destination "' + dest.target + '" is not visible' };
+      }
+      if (visible.length > 1) {
+        notes.push('destination "' + dest.target + '" matched ' + visible.length + ' elements; used the first (pass a ref to pin one)');
+      }
+      const d = centreOf(destEl);
+      ex = d.x;
+      ey = d.y;
+      if (ex < 0 || ey < 0 || ex >= (window.innerWidth || 0) || ey >= (window.innerHeight || 0)) {
+        notes.push('the destination is outside the visible viewport; the events carry its off-screen coordinates');
+      }
+    }
+    const startT = gestureStart(el, s.x, s.y, layout, notes);
+    const native = touch ? nativeTouchUsable() : undefined;
+    const dragEl = touch ? null : closestUp(el, '[draggable="true"]');
+    const id = touch ? gesturePointerSeq++ : 1;
+    const ptr = { id: id, type: touch ? 'touch' : 'mouse', primary: true };
+    const at = function (i) { return { x: s.x + (ex - s.x) * i / GESTURE_STEPS, y: s.y + (ey - s.y) * i / GESTURE_STEPS }; };
+    const watch = gestureWatch(startT);
+    const dnd = { started: false, dropped: false, cancelledStart: false };
+    try {
+      const pe = (type, tgt, p, buttons, pressure) =>
+        tgt.dispatchEvent(gesturePointerEvent(type, p.x, p.y, Object.assign({ buttons: buttons, pressure: pressure }, ptr)));
+      const start = { x: s.x, y: s.y };
+      let finger = null;
+      let moveOk = true;
+      if (touch) {
+        finger = touchFinger(native, startT, id, s.x, s.y);
+        pe('pointerover', startT, start, 0, 0);
+        pe('pointerenter', startT, start, 0, 0);
+        pe('pointerdown', startT, start, 1, 0.5);
+        sendTouch('touchstart', startT, native, [finger], [finger]);
+      } else {
+        pe('pointerdown', startT, start, 1, 0.5);
+        const downOk = startT.dispatchEvent(gestureMouseEvent('mousedown', s.x, s.y, 1, 1));
+        if (downOk) {
+          try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { /* ignore */ } }
+        }
+      }
+      // HTML5 drag and drop state, for a draggable source.
+      const dt = dragEl ? makeDataTransfer() : null;
+      let current = null;
+      let overCancelled = false;
+      let last = startT;
+      for (let i = 1; i <= GESTURE_STEPS; i++) {
+        await gesturePause(GESTURE_STEP_MS);
+        const p = at(i);
+        if (touch) {
+          // A touch is captured by the element it started on: every later event goes there.
+          const moved = touchFinger(native, startT, id, p.x, p.y);
+          finger = moved;
+          pe('pointermove', startT, p, 1, 0.5);
+          moveOk = sendTouch('touchmove', startT, native, [moved], [moved]) && moveOk;
+          continue;
+        }
+        const lastStep = i === GESTURE_STEPS && destEl;
+        const under = elementAt(layout, p.x, p.y, lastStep ? destEl : el, lastStep ? destEl : startT);
+        last = under;
+        pe('pointermove', under, p, 1, 0.5);
+        under.dispatchEvent(gestureMouseEvent('mousemove', p.x, p.y, 1, 0));
+        if (dragEl && !dnd.cancelledStart) {
+          if (!dnd.started) {
+            dnd.started = true;
+            const ok = dragEl.dispatchEvent(dragEvent('dragstart', p.x, p.y, dt));
+            if (!ok) { dnd.cancelledStart = true; dnd.started = false; continue; }
+          }
+          dragEl.dispatchEvent(dragEvent('drag', p.x, p.y, dt));
+          if (under !== current) {
+            try { dt.dropEffect = defaultDropEffect(dt); } catch (e) { /* ignore */ }
+            under.dispatchEvent(dragEvent('dragenter', p.x, p.y, dt, current));
+            if (current) current.dispatchEvent(dragEvent('dragleave', p.x, p.y, dt, under));
+            current = under;
+          }
+          try { dt.dropEffect = defaultDropEffect(dt); } catch (e) { /* ignore */ }
+          overCancelled = !current.dispatchEvent(dragEvent('dragover', p.x, p.y, dt));
+        }
+      }
+      const endP = { x: ex, y: ey };
+      if (touch) {
+        pe('pointerup', startT, endP, 0, 0);
+        sendTouch('touchend', startT, native, [], [finger]);
+        pe('pointerout', startT, endP, 0, 0);
+        pe('pointerleave', startT, endP, 0, 0);
+      } else {
+        pe('pointerup', last, endP, 0, 0);
+        last.dispatchEvent(gestureMouseEvent('mouseup', ex, ey, 0, 1));
+        if (dnd.started) {
+          if (overCancelled && current) {
+            current.dispatchEvent(dragEvent('drop', ex, ey, dt));
+            dnd.dropped = true;
+          } else {
+            if (current) current.dispatchEvent(dragEvent('dragleave', ex, ey, dt, null));
+            try { dt.dropEffect = 'none'; } catch (e) { /* ignore */ }
+          }
+          dragEl.dispatchEvent(dragEvent('dragend', ex, ey, dt));
+        }
+      }
+      await gesturePause(70);
+    } finally {
+      watch.finish();
+    }
+    const report = watch.finish();
+    const extra = { moved: { dx: Math.round(ex - s.x), dy: Math.round(ey - s.y) } };
+    if (destEl) extra.to = describe(destEl);
+    if (dnd.started) {
+      extra.dnd = { dropped: dnd.dropped };
+      if (!dnd.dropped) {
+        notes.push('the source is draggable and drag events were sent, but the destination did not cancel dragover, so no drop event was sent (a drop zone must call preventDefault in its dragover handler)');
+      }
+    } else if (dnd.cancelledStart) {
+      notes.push('the page cancelled dragstart, so no drag events followed');
+    }
+    return gestureResult(touch ? 'swiped' : 'dragged', picked, report, notes, native, extra);
+  }
+
+  self.drag = function (args) { return runMove('drag', args); };
+  self.swipe = function (args) { return runMove('swipe', args); };
+
+  // ---- pinch ----
+  // A positive number, or a string holding one. Anything else is null.
+  function parsePinchScale(v) {
+    let n = null;
+    if (typeof v === 'number') n = v;
+    else if (typeof v === 'string' && /^\s*(\d+(\.\d*)?|\.\d+)\s*$/.test(v)) n = parseFloat(v);
+    return (n !== null && isFinite(n) && n > 0) ? n : null;
+  }
+
+  self.pinch = async function (args) {
+    args = args || {};
+    const example = gestureExample('pinch', '"target": "e12", "value": 2');
+    if (!hasTargetArg(args)) {
+      return { ok: false, error: 'pinch needs a target: a ref from page_snapshot, a CSS selector or visible text. Example: ' + example };
+    }
+    const scale = parsePinchScale(args.value);
+    if (scale === null) {
+      const given = (args.value === undefined || args.value === null || args.value === '') ? 'none was given' : 'got ' + JSON.stringify(args.value);
+      return { ok: false, target: targetEcho(args),
+        error: 'pinch needs a scale factor greater than 0 in "value" (2 spreads the fingers to twice the distance, 0.5 brings them to half); ' +
+          given + '. Example: ' + example };
+    }
+    const picked = gestureTarget(args, false);
+    if (picked.fail) return picked.fail;
+    const el = picked.el;
+    const notes = [];
+    const layout = hasLayout();
+    const c = centreOf(el);
+    const T = gestureStart(el, c.x, c.y, layout, notes);
+    const native = nativeTouchUsable();
+    // Two fingers on a horizontal line through the centre, about 100 px apart (less on a
+    // small element). The end distance is clamped to the viewport.
+    const room = 2 * Math.max(1, Math.min(c.x, (window.innerWidth || 0) - c.x) - 1);
+    const d0 = Math.min(Math.max(20, Math.min(100, c.w)), Math.max(2, room));
+    let d1 = Math.max(1, d0 * scale);
+    if (d1 > room) {
+      d1 = room;
+      notes.push('the fingers stopped at the viewport edge: they ended ' + Math.round(d1) + ' px apart, a scale of ' +
+        (d1 / d0).toFixed(2) + ' rather than ' + scale);
+    }
+    const idA = gesturePointerSeq++;
+    const idB = gesturePointerSeq++;
+    const fingersAt = function (d) {
+      return [
+        { id: idA, primary: true, x: c.x - d / 2, y: c.y },
+        { id: idB, primary: false, x: c.x + d / 2, y: c.y }
+      ];
+    };
+    const watch = gestureWatch(T);
+    try {
+      const pe = (type, f, buttons, pressure) =>
+        T.dispatchEvent(gesturePointerEvent(type, f.x, f.y,
+          { id: f.id, type: 'touch', primary: f.primary, buttons: buttons, pressure: pressure }));
+      const touches = function (list) { return list.map(function (f) { return touchFinger(native, T, f.id, f.x, f.y); }); };
+      let fs = fingersAt(d0);
+      for (const f of fs) { pe('pointerover', f, 0, 0); pe('pointerenter', f, 0, 0); }
+      for (const f of fs) pe('pointerdown', f, 1, 0.5);
+      let ts = touches(fs);
+      sendTouch('touchstart', T, native, ts, ts);
+      for (let i = 1; i <= GESTURE_STEPS; i++) {
+        await gesturePause(GESTURE_STEP_MS);
+        fs = fingersAt(d0 + (d1 - d0) * i / GESTURE_STEPS);
+        for (const f of fs) pe('pointermove', f, 1, 0.5);
+        ts = touches(fs);
+        sendTouch('touchmove', T, native, ts, ts);
+      }
+      for (const f of fs) pe('pointerup', f, 0, 0);
+      sendTouch('touchend', T, native, [], ts);
+      for (const f of fs) { pe('pointerout', f, 0, 0); pe('pointerleave', f, 0, 0); }
+      await gesturePause(70);
+    } finally {
+      watch.finish();
+    }
+    const report = watch.finish();
+    return gestureResult('pinched', picked, report, notes, native,
+      { pinch: { from: Math.round(d0), to: Math.round(d1), scale: Math.round(d1 / d0 * 100) / 100 } });
+  };
+
   // A wait predicate arrives COMPILED. The agent's expression is a string on the wire,
   // and this file used to run it through eval in place, which addons-linter reports as
   // DANGEROUS_EVAL on every submission and which a reviewer cannot tell apart from an
@@ -3067,7 +3715,14 @@
   // The methods that report a node delta walk the document themselves before they run (see
   // invoke); inspect, which is what a step is measured against, walks too but may reuse a walk
   // made a moment ago, as a poll may.
-  const COUNTS_NODES = { click: 1, fill: 1, select: 1, check: 1, press: 1, scroll: 1, hover: 1 };
+  const COUNTS_NODES = { click: 1, fill: 1, select: 1, check: 1, press: 1, scroll: 1, hover: 1, tap: 1, drag: 1, swipe: 1, pinch: 1 };
+  // tap, drag, swipe and pinch are counted like every other step, and the gesture code makes no
+  // element of its own (no overlay, probe or hit-test helper: it dispatches events and asks
+  // elementFromPoint), so a gesture's nodesAtStart and nodesAtEnd differ only by what the page did
+  // in between. The background reads the count once more after its settle window, which is where
+  // a loader that removes itself, or any late page mutation, lands: a "-1 element nodes" on the
+  // first tap of a page is that, not the gesture (tests/js/gestures.test.mjs, "adds and removes no
+  // element").
   const MAY_REUSE_WALK = { wait_check: 1, inspect: 1, page_state: 1 };
 
   // ---- dispatcher ----------------------------------------------------------
@@ -3135,6 +3790,10 @@
       case 'press': return self.press(args);
       case 'hover': return self.hover(args);
       case 'scroll': return self.scroll(args);
+      case 'tap': return await self.tap(args);
+      case 'drag': return await self.drag(args);
+      case 'swipe': return await self.swipe(args);
+      case 'pinch': return await self.pinch(args);
       case 'wait_for': return await self.waitFor(args);
       case 'wait_check': return self.waitCheck(args);
       case 'page_state': return { ok: true, pageState: pageState() };

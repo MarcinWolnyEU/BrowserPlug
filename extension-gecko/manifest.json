@@ -26,7 +26,7 @@
     "proxy"
   ],
   "background": {
-    "scripts": ["vendor/period-history.js", "vendor/anthropic-data.js", "vendor/openai-data.js", "vendor/copilot-data.js", "vendor/mistral-data.js", "vendor/kilocode-modelnames-data.js", "vendor/usage-sampler.js", "toolbar-icon.js", "version-skew.js", "connection-journal.js", "vendor/mlkem.js", "ws-crypto.js", "body-censor.js", "closed-roots.js", "token-trust.js", "background.js"],
+    "scripts": ["vendor/period-history.js", "vendor/anthropic-data.js", "vendor/openai-data.js", "vendor/copilot-data.js", "vendor/mistral-data.js", "vendor/kilocode-modelnames-data.js", "vendor/usage-sampler.js", "toolbar-icon.js", "version-skew.js", "connection-journal.js", "vendor/mlkem.js", "ws-crypto.js", "body-censor.js", "closed-roots.js", "viewports.js", "token-trust.js", "background.js"],
     "persistent": true
   },
   "content_scripts": [

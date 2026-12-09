@@ -34,6 +34,7 @@ from server.server import BrowserPlugServer
 from server.tools.instructions import instructions as server_instructions
 from server.tools.mcp_server import MAX_REQUEST_BODY, STDIO_NOTIFICATIONS, BrowserPlugMCPServer
 from server.tools.mcp_tools import BrowserPlugTools
+from server.tools.server_icons import server_icons
 from server.tools.tool_outcome import EXTENSION_DISCONNECTED
 from server.tools.tool_registry import ToolRegistry, ToolSpec
 from server.web import request_context
@@ -87,6 +88,13 @@ def _init(msg_id=1, version="2025-11-25"):
 # initialize
 # =============================================================================
 
+def _server_info():
+    """serverInfo as the wire carries it: name, version and the two icons."""
+    return {"name": "BrowserPlug", "version": __version__,
+            "icons": [i.model_dump(by_alias=True, mode="json", exclude_none=True)
+                      for i in server_icons()]}
+
+
 async def test_initialize_over_the_production_http_app_matches_what_clients_were_sent():
     server = _server()
     app = server.mcp_app.http_app()
@@ -98,7 +106,7 @@ async def test_initialize_over_the_production_http_app_matches_what_clients_were
     result = json.loads(frame)["result"]
     assert result["protocolVersion"] == "2025-11-25"
     assert result["capabilities"] == CAPABILITIES, "no experimental {}, every listChanged true"
-    assert result["serverInfo"] == {"name": "BrowserPlug", "version": __version__}
+    assert result["serverInfo"] == _server_info()
     assert result["instructions"] == server_instructions()
 
 
@@ -179,7 +187,7 @@ def test_run_stdio_answers_initialize_and_calls_with_no_or_null_arguments(tmp_pa
     assert init["result"]["capabilities"] == {
         "logging": {}, "prompts": {"listChanged": False},
         "resources": {"subscribe": False, "listChanged": False}, "tools": {"listChanged": True}}
-    assert init["result"]["serverInfo"] == {"name": "BrowserPlug", "version": __version__}
+    assert init["result"]["serverInfo"] == _server_info()
     for request_id in (2, 3):
         result = calls[request_id]["result"]
         assert result["isError"] is False, (request_id, result)

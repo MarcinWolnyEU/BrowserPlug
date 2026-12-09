@@ -116,6 +116,13 @@ overlay pixels whatever the setting, and `page_eval` runs any code the agent sen
 Firefox can read closed roots itself. The setting belongs to this browser and is not synced to
 your other profiles. A change applies to the next tool call, with no reload.
 
+"Multi-size screenshots" has one checkbox, "Keep the viewport tab open after a multi-size
+screenshot (so page_act can use it)", on by default. When an agent shows a page at several
+sizes, BrowserPlug opens one extra tab on the same site to hold the frames. With the box ticked
+that tab stays, so the agent can act in each size and shoot them again; clear it and the tab
+closes as soon as the picture is taken. The setting follows your browser account to your other
+profiles (unlike "Read closed shadow roots", which stays in this browser). See [Screen sizes and touch gestures](viewports.md).
+
 ### Health
 
 The connection map shows each tool call's path from MCP client to browser, with per-hop

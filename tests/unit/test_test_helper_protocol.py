@@ -90,6 +90,8 @@ class MockWebSocket:
             }
         elif action == "test.set_closed_roots":
             response["data"] = {"enabled": request["data"].get("enabled") is True}
+        elif action == "test.set_keep_viewport_tab":
+            response["data"] = {"keep": request["data"].get("keep") is True}
         elif action == "test.validate_ui_sync":
             response["data"] = {
                 "popupSyncValid": True,
@@ -233,6 +235,18 @@ class TestTestHelperProtocol:
         assert [m["action"] for m in mock_ws.sent_messages] == ["test.set_closed_roots"] * 2
         assert [m["data"] for m in mock_ws.sent_messages] == [{"enabled": True}, {"enabled": False}]
         assert (on, off) == ({"enabled": True}, {"enabled": False})
+
+    @pytest.mark.asyncio
+    async def test_set_keep_viewport_tab_message_format(self, mock_server):
+        """The keep-the-viewport-tab switch goes out as its own action with a plain boolean"""
+        server, mock_ws = mock_server
+
+        on = await UiTestHelpers(server).set_keep_viewport_tab(True)
+        off = await UiTestHelpers(server).set_keep_viewport_tab(False)
+
+        assert [m["action"] for m in mock_ws.sent_messages] == ["test.set_keep_viewport_tab"] * 2
+        assert [m["data"] for m in mock_ws.sent_messages] == [{"keep": True}, {"keep": False}]
+        assert (on, off) == ({"keep": True}, {"keep": False})
 
     @pytest.mark.asyncio
     async def test_validate_ui_sync_message_format(self, mock_server):

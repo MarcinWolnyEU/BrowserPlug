@@ -1150,6 +1150,27 @@ async def test_tabs_window_update_with_explicit_id(tools, server):
 
 
 @pytest.mark.asyncio
+async def test_tabs_window_update_adds_the_inner_viewport_when_measured(tools, server):
+    # The prefix above is unchanged; the extension's `viewport` adds a line, and a size the
+    # browser clamped says so (a window cannot be narrower than its minimum).
+    server.set_response("windows.update", resp({
+        "window": {"state": "normal", "width": 500, "height": 700},
+        "viewport": {"w": 494, "h": 601, "dpr": 1, "tabId": 4}}))
+    fn = await _fn(tools, "tabs")
+    out = await fn(action="window", window_id=10, width=375, height=700)
+    assert out == (
+        "Window 10 updated: state=normal, 500x700\n"
+        "viewport 494x601 @1x (asked width 375; the browser's minimum window width). "
+        'For an exact narrow viewport use page_screenshot(tab_id=4, viewports=["375x700"]).')
+
+    server.set_response("windows.update", resp({
+        "window": {"state": "normal", "width": 1000, "height": 700},
+        "viewport": {"w": 986, "h": 601, "dpr": 1}}))
+    out = await fn(action="window", window_id=10, width=1000, height=700)
+    assert out == "Window 10 updated: state=normal, 1000x700\nviewport 986x601 @1x"
+
+
+@pytest.mark.asyncio
 async def test_tabs_window_update_resolves_last_focused_first(tools, server):
     server.set_response("windows.get_last_focused", resp({"window": {"id": 77}}))
     server.set_response("windows.update", resp({"window": {"state": "minimized"}}))
