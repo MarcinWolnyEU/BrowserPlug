@@ -21,7 +21,7 @@ import time
 from datetime import datetime
 
 from browserplug_shared import socket_table
-from server.browsers import browser_identity, mac_bundle
+from server.browsers import browser_identity, mac_bundle, webkit_identity
 from server.reporting.arg_redaction import redact_urls_in_text
 
 logger = logging.getLogger(__name__)
@@ -559,6 +559,8 @@ def describe_pid(pid):
             info["friendly"] = browser_identity.browser_variant(family, engine, info["exe_path"])
         elif "claude" in low:
             info["friendly"] = "Claude Code"
+        elif webkit_identity.is_networking_service(info["exe_path"], name):
+            info["friendly"] = webkit_identity.NETWORKING_SERVICE_LABEL
         else:
             # Identify a known client from its argv AND full exe path; this
             # covers both generic interpreters (Mistral Vibe = a uv-installed
@@ -771,7 +773,7 @@ def browser_instance_identity(socket_pid):
     """
     ident = {"pid": socket_pid, "exe_path": None,
              "brand": None, "friendly": None, "engine": None, "start_time": None,
-             "is_browser": False}
+             "is_browser": False, "webkit_service": False}
     if not socket_pid:
         return ident
     try:
@@ -804,6 +806,11 @@ def browser_instance_identity(socket_pid):
             pass
         family, engine = browser_identity.browser_brand(top.name(), ident["exe_path"])
         ident["is_browser"] = engine is not None
+        # Safari's sockets belong to the shared WebKit networking service. It is no browser
+        # here (is_browser stays False, so the server keeps no pid, exe or brand from it),
+        # but it is a known process, not an unidentified one.
+        ident["webkit_service"] = webkit_identity.is_networking_service(
+            ident["exe_path"], top.name())
         ident["engine"] = engine
         ident["brand"] = family
         ident["friendly"] = (browser_identity.browser_variant(family, engine, ident["exe_path"])

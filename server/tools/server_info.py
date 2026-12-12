@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from server import preflight
 from server.reporting import reports
+from server.browsers import webkit_identity
 
 from server.tools.browser_calls import BrowserCalls
 from server.tools.browsers import browsers_summary
@@ -38,6 +39,11 @@ def make_server_info_tool(calls: BrowserCalls) -> Callable[..., Any]:
                 status += ("\nextension_file_access: can_read_opened_file_tab: "
                            f"{json.dumps(fa['can_read_opened_file_tab'])}, can_open_file_url: "
                            f"{json.dumps(fa['can_open_file_url'])}")
+            # Safari only, and only while it has not been given every site: it explains the
+            # SITE_ACCESS_* failures, so it sits beside the other capability line.
+            access_line = webkit_identity.site_access_line(webkit_identity.site_access_of(routed))
+            if routed is not None and access_line:
+                status += "\n" + access_line
         except Exception as e:
             status = f"Extension status check failed: {e}"
         # The browser roster. With ONE Firefox the `browsers` tool does not exist, so

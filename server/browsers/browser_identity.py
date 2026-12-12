@@ -20,7 +20,7 @@ import re
 from datetime import datetime
 from typing import Optional
 
-from server.browsers import mac_bundle
+from server.browsers import mac_bundle, webkit_identity
 
 # --- Which browser is this, really? -----------------------------------------
 # Firefox FORKS run the extension unchanged, but most of them still answer
@@ -213,11 +213,14 @@ def chromium_variant(brand, exe_path):
 
 def browser_variant(family, engine, exe_path):
     """Edition/channel for a family, routed by engine. Gecko -> gecko_variant,
-    Blink -> chromium_variant. Falls back to the family name."""
+    Blink -> chromium_variant, WebKit -> the family itself (Safari names its edition in its
+    own hello and has no install path to read one from). Falls back to the family name."""
     if not family:
         return None
     if engine == "blink":
         return chromium_variant(family, exe_path)
+    if webkit_identity.is_webkit_engine(engine):
+        return family
     return gecko_variant(family, exe_path)
 
 
@@ -254,6 +257,8 @@ def fork_from_browser_info(browser_info):
     """
     if not isinstance(browser_info, dict):
         return None, None
+    if webkit_identity.is_webkit_browser_info(browser_info):
+        return None, None       # Safari has no forks; its extra keys (userAgent) are not one
     for key, value in browser_info.items():
         if key in STANDARD_BROWSER_INFO_KEYS or not isinstance(key, str):
             continue
@@ -281,6 +286,8 @@ def claimed_names(browser_info):
     brand, _ = fork_from_browser_info(browser_info)
     if brand:
         return brand, brand
+    if webkit_identity.is_webkit_browser_info(browser_info):
+        return webkit_identity.claimed_names(browser_info)     # never "Firefox" or "Chromium"
     name = (browser_info.get("name") or "").strip()
     engine = (browser_info.get("engine") or "").strip().lower()
     if engine == "blink" or name in CHROMIUM_BRAND_NAMES:
@@ -428,8 +435,11 @@ class ExtBrowser:
         self.browser_pid = None
         self.exe_path = None
         self.proc_started = None
-        self.engine = None              # "gecko" / "blink"; from the process probe (local)
-                                        # or the hello's browserInfo.engine (remote)
+        self.engine = None              # "gecko" / "blink" / "webkit"; from the process probe
+                                        # (gecko, blink) or the hello's browserInfo.engine
+        # Safari only: "all" / "partial" / "none" from the hello's `siteAccess`; None when
+        # the browser never said (every non-Safari browser).
+        self.site_access = None
         self.brand = None               # family: "Firefox" / "Zen Browser" / "Google Chrome"
         self.friendly = None            # edition: "Firefox Developer Edition" / "Google Chrome"
         self.remote_addr = remote_addr
@@ -462,6 +472,8 @@ class ExtBrowser:
         fam, _ = claimed_names(self.browser_info)
         if fam:
             return fam
+        if webkit_identity.is_webkit_engine(self.engine):
+            return webkit_identity.FAMILY
         return "Chromium" if self.engine == "blink" else "Firefox"
 
     @property
@@ -503,6 +515,9 @@ class ExtBrowser:
             return "Chromium extension"
         if self.engine == "gecko":
             return "Firefox extension"
+        if webkit_identity.is_webkit_engine(self.engine):
+            # Safari's claim is reliable (no forks), and no process names it: keep it.
+            return self.edition
         return "browser extension"
 
     @property

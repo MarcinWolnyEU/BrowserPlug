@@ -663,8 +663,8 @@
     function fitText(ctx, text, maxWidth) {
         if (ctx.measureText(text).width <= maxWidth) return text;
         let t = text;
-        while (t.length > 1 && ctx.measureText(t + '…').width > maxWidth) t = t.slice(0, -1);
-        return t + '…';
+        while (t.length > 1 && ctx.measureText(t + '\u2026').width > maxWidth) t = t.slice(0, -1);
+        return t + '\u2026';
     }
 
     // Draw the layout. `pieces` maps "tile:segment" (tile = the layout tile's index, segment =

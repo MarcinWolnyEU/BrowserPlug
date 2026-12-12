@@ -16,8 +16,8 @@ masters/glyph-<state>.png   1024 px frame + plug, no tile (navy)     -> both too
 
 Rendering needs Pillow. Only ever downscales; nothing here calls an image model.
 
-Installing copies the shipped subset into extension-gecko/icons/ and extension-chromium/icons/,
-laid out the way toolbar-icon.js and the two manifests address it (see ICON_README.md for the
+Installing copies the shipped subset into extension-gecko/icons/, extension-chromium/icons/ and
+extension-safari/icons/, laid out the way toolbar-icon.js and the three manifests address it (see ICON_README.md for the
 directory contract). `--check` compares the trees against this directory and exits nonzero on
 drift; it hashes files only, so it runs without Pillow.
 """
@@ -168,15 +168,20 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 MANIFEST_SIZES = (48, 96, 128)  # the manifest "icons" key; the larger APP sizes are listing art
 
 # What each extension tree ships, as {tree-relative destination dir: source dir here}.
-# Both get BOTH glyph sets and pick between them at runtime (toolbar-icon.js): Firefox from
+# All three get BOTH glyph sets and pick between them at runtime (toolbar-icon.js): Firefox from
 # its theme or prefers-color-scheme, Chromium from an offscreen document that can ask
-# matchMedia what the service worker cannot. Chromium alone also carries the static tile.
+# matchMedia what the service worker cannot, Safari from matchMedia in its background page
+# (as Firefox's, minus the theme API). Chromium alone also carries the static tile.
 SHIP = {
     "extension-gecko": {
         "icons/toolbar/light": "toolbar/light",
         "icons/toolbar/dark": "toolbar/dark",
     },
     "extension-chromium": {
+        "icons/toolbar/light": "toolbar/light",
+        "icons/toolbar/dark": "toolbar/dark",
+    },
+    "extension-safari": {
         "icons/toolbar/light": "toolbar/light",
         "icons/toolbar/dark": "toolbar/dark",
     },
@@ -187,13 +192,13 @@ SHIP_FLAT = {
         f"icons/tile/icon-{s}.png": f"tile/icon-{s}.png" for s in TILE_PICK
     },
 }
-LOGOS = ("logo-light.png", "logo-dark.png")   # shared: icons/app/, byte-identical in both trees
+LOGOS = ("logo-light.png", "logo-dark.png")   # shared: icons/app/, byte-identical in every tree
 
 
 def shipped_files():
-    """[(source abs path, tree, tree-relative destination)] for every file both trees ship.
+    """[(source abs path, tree, tree-relative destination)] for every file the trees ship.
 
-    The app icons are byte-identical in the two trees on purpose: parity classifies
+    The app icons are byte-identical in the trees on purpose: parity classifies
     icons/app/*.png as [shared], so sync_common.py keeps them honest.
     """
     out = []
@@ -234,7 +239,7 @@ def install():
 
 
 def check():
-    """Report drift between this directory and what the two trees carry. Exits nonzero."""
+    """Report drift between this directory and what the trees carry. Exits nonzero."""
     problems = []
     expected = {}
     for src, tree, rel in shipped_files():

@@ -3,13 +3,13 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Check that a release tag and the four version carriers agree.
+"""Check that a release tag and the five version carriers agree.
 
     python scripts/check_release_version.py                 # the carriers agree with each other
     python scripts/check_release_version.py --tag v1.0.14    # ... and with this tag
     python scripts/check_release_version.py --tag v1.0.14rc1 --github-output "$GITHUB_OUTPUT"
 
-The carriers are the two manifest.json files, shared-py/browserplug_shared/version.py and
+The carriers are the three manifest.json files, shared-py/browserplug_shared/version.py and
 package.json. They are read with the helpers parity invariant H uses, so this check and
 that test cannot disagree about where a version lives.
 
@@ -47,10 +47,11 @@ def parse_tag(tag: str) -> tuple[str, str]:
 
 
 def carriers() -> dict[str, str]:
-    """The four version carriers, by the path a maintainer edits."""
+    """The five version carriers, by the path a maintainer edits."""
     return {
         "extension-gecko/manifest.json": P.parse_manifest(ROOT / "extension-gecko")["version"],
         "extension-chromium/manifest.json": P.parse_manifest(ROOT / "extension-chromium")["version"],
+        "extension-safari/manifest.json": P.parse_manifest(ROOT / "extension-safari")["version"],
         "shared-py/browserplug_shared/version.py": P.parse_python_version(),
         "package.json": P.parse_package_json_version(),
     }

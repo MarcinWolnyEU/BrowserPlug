@@ -1440,6 +1440,7 @@ def test_the_token_scan_covers_the_whole_tree():
     rel = {p.relative_to(REPO_ROOT).as_posix() for p in _repo_text_files()}
     for must in ("AGENTS.md", "README.md", "docs/predefined-scripts.md", "shared-py/browserplug_shared/ws_token.py",
                  "extension-gecko/background.js", "extension-chromium/background.js",
+                 "extension-safari/background.js", "extension-safari/site-access.js",
                  "tests/unit/test_ws_token.py", "Makefile", "package.json",
                  "launcher/launcher.py", "server/runtime/lifecycle.py",
                  "server/web/http_endpoints.py"):
@@ -1460,7 +1461,7 @@ _JS_LEXEME = re.compile(
     r"""|//[^\n]*|/\*.*?\*/)|(?P<id>[A-Za-z_$][\w$]*)""", re.S)
 
 _IDENTIFIER_DIRS = ("server", "launcher", "shared-py", "tests", "extension-gecko",
-                    "extension-chromium")
+                    "extension-chromium", "extension-safari")
 
 
 _SCREAMING_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")

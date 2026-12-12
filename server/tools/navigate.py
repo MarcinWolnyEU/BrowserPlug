@@ -29,8 +29,12 @@ from server.tools.formatting import (clean_strings, content_changed_note, digest
 async def read_after_navigation(calls: BrowserCalls, nav: Dict[str, Any], read: str, *,
                                 requested_url: Optional[str], scope: Optional[str],
                                 max_chars: int, timeout: float, offset: int = 0,
-                                frame_id: Optional[int] = None) -> str:
+                                frame_id: Optional[int] = None,
+                                report: Optional[Dict[str, Any]] = None) -> str:
     """The read half of a fused navigate. Returns the block to append.
+
+    `report`, when given, receives `site_access` (the SITE_ACCESS_* code) if Safari refused
+    the read leg, so the caller can record the call as a failure with that code.
 
     512 navigations in the corpus were immediately followed by a read of the same tab;
     the most common two-call sequence in the data, and navigate already returned
@@ -58,6 +62,13 @@ async def read_after_navigation(calls: BrowserCalls, nav: Dict[str, Any], read: 
     response = await calls.request(action, data, timeout=timeout)
     err = calls.error_of(response)
     if err:
+        site_code = calls.site_access_code(response)
+        if site_code:
+            # Not "retry the read alone": that raises a second prompt, and the text says
+            # the user has to act first. The call is a failure, which the caller records.
+            if report is not None:
+                report["site_access"] = site_code
+            return fused_read.read_refused_line(err)
         # The NAVIGATION succeeded; only the read leg failed. Do not turn the whole
         # call into a failure; the agent still learned where it landed.
         degrade("read_leg_failed", tool="navigate", error=str(err))
@@ -283,11 +294,16 @@ def make_navigate_tool(calls: BrowserCalls) -> Callable[..., Any]:
             calls, url=target, error_text=r.get("netError"), proxy=proxy,
             tab_id=r.get("tabId", tab_id),
             retry_call=f'navigate(url="{target}", tab_id={r.get("tabId", tab_id)}, proxy="tor")')
+        read_report: Dict[str, Any] = {}
         if read_fmt is not None:
             line += await read_after_navigation(
                 calls, r, read_fmt, requested_url=url if action == "goto" else None,
                 scope=read_scope, max_chars=read_max_chars, timeout=read_budget,
-                offset=read_offset, frame_id=read_frame_id)
+                offset=read_offset, frame_id=read_frame_id, report=read_report)
+        if read_report.get("site_access"):
+            # The navigation result stays in the text; the call is recorded as the failure
+            # a direct page_read would have been, with the same code.
+            return fail(line, code=read_report["site_access"])
         if navigation_failure(r, line):
             # The report stays the whole text (diagnostics and READ SKIPPED line
             # included); `fail` only records that this call did not succeed.

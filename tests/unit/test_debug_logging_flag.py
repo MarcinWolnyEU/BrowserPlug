@@ -1,4 +1,4 @@
-"""Remote debug logging stays compiled off in both extension trees.
+"""Remote debug logging stays compiled off in all three extension trees.
 
 PRIVACY.md promises that the extension never sends its own debug log to the server. The
 promise rests on one constant in each `background.js`. Nothing else enforces it, so these
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-TREES = ("extension-gecko", "extension-chromium")
+TREES = ("extension-gecko", "extension-chromium", "extension-safari")
 FLAG = "ENABLE_DEBUG_LOGGING_TO_SERVER"
 HOOK = f"if ({FLAG}) {{"
 

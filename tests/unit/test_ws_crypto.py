@@ -292,7 +292,7 @@ async def test_accept_times_out_when_the_extension_stalls():
 
 
 def test_the_vendored_mlkem_bundle_is_the_pinned_build():
-    for tree in ("extension-gecko", "extension-chromium"):
+    for tree in ("extension-gecko", "extension-chromium", "extension-safari"):
         data = (ROOT / tree / "vendor" / "mlkem.js").read_bytes()
         assert hashlib.sha256(data).hexdigest() == MLKEM_BUNDLE_SHA256, (
             f"{tree}/vendor/mlkem.js is not the pinned build; rebuild it as "

@@ -389,6 +389,9 @@ def make_tabs_tool(calls: BrowserCalls) -> Callable[..., Any]:
                 data["tabId"] = tab_id
             if proxy is not None:
                 # The cheap off-switch for a browser-wide proxy: nothing opens or loads.
+                refused = calls.webkit_proxy_error()
+                if refused:
+                    return invalid("Error: " + refused)
                 if not calls.target_proxy_is_browser_wide():
                     return invalid('Error: proxy on action="routing" only switches off a '
                                    "browser-wide proxy, which Chromium has. On Firefox a proxy "

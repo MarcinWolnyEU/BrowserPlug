@@ -251,6 +251,12 @@ async def screenshot_viewports(calls: BrowserCalls, *, tab_id: Optional[int],
     response = await calls.request("viewports.capture", capture, timeout=CAPTURE_TIMEOUT)
     err = calls.error_of(response)
     if err:
+        if calls.site_access_code(response):
+            # Safari refused access: the text says the user must act first, so no "call it
+            # again" is glued on. A tab the extension closed is still forgotten.
+            if error_details(response).get("closed") is True:
+                calls.harness_tabs.forget(key, harness_id)
+            return fail(f"Error capturing viewports: {err}")
         source = prep.get("sourceTabId") if isinstance(prep.get("sourceTabId"), int) else tab_id
         again = example_call(source, _sizes_of(loaded))
         if error_details(response).get("closed") is True:

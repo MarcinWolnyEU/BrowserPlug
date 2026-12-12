@@ -34,7 +34,7 @@ from browserplug_shared.version import __version__ as BROWSERPLUG_VERSION
 from browserplug_shared.ws_token import WS_HOST_ENV
 
 from server.reporting import call_telemetry, client_identity
-from server.browsers import routing
+from server.browsers import routing, webkit_identity
 from server.usage_panels import usage_panels
 from server.browsers.request_queue import concurrency_info
 from server.reporting.version_check import build_version_notice, build_version_warning
@@ -80,6 +80,8 @@ def summarize_connections(info) -> dict:
             "tabs": inst.get("tabs"),
             "is_remote": c.get("is_remote"),
             "last_activity_hms": c.get("activity_hms"),
+            # Safari only: why its tab calls may fail (server_info prints the fix).
+            **({"site_access": inst["site_access"]} if inst.get("site_access") else {}),
         })
     clients = [{
         "friendly": c.get("friendly"),
@@ -259,6 +261,13 @@ class SnapshotCache:
             snapshot_pool(), self._compute, key, build)
 
 
+def site_access_field(browser) -> dict:
+    """`{"site_access": ...}` for a browser that reported how much of the web it lets the
+    extension touch (Safari), else `{}`: every other browser keeps its row's shape."""
+    access = webkit_identity.site_access_of(browser)
+    return {"site_access": access} if access else {}
+
+
 def file_access_report(browser, efa):
     """The `extension_file_access` object for one browser record and its hello's fileAccess.
 
@@ -269,6 +278,9 @@ def file_access_report(browser, efa):
     Chrome agent its capability was missing when it merely needed a setting. `browser` is
     the registry record (it has `engine`); a socket does not.
     """
+    if webkit_identity.is_webkit_engine(getattr(browser, "engine", None)):
+        # Safari lets an extension reach no file:// page at all.
+        return {"can_open_file_url": False, "can_read_opened_file_tab": False}
     efa = efa or {}
     return {
         "can_open_file_url": (getattr(browser, "engine", None) == "blink"
@@ -360,6 +372,7 @@ class Reports:
             # what tells you whether a documentId-dependent path can run at all.
             "api_support": b.api_support,
             "is_default": b is default,
+            **site_access_field(b),
         } for b in s.browsers_by_slot() if b.connected]
 
         report = {
@@ -712,6 +725,7 @@ class Reports:
             "remote_addr": b.remote_addr,
             "is_remote": b.is_remote,
             "currently_connected": b.connected,
+            **site_access_field(b),
         } for b in s.browsers_by_slot()]
 
         # generated_epoch pairs with the rows' activity_epoch: age = generated - activity

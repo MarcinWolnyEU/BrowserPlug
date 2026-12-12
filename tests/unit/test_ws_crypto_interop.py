@@ -1,6 +1,6 @@
 """The real ws-crypto.js against the real server, over a real socket.
 
-Node runs the extension's shared file unchanged (both trees' copies, both ML-KEM paths:
+Node runs the extension's shared file unchanged (all three trees' copies, both ML-KEM paths:
 the vendored library and Node's native WebCrypto ML-KEM) against
 BrowserPlugServer.handle_extension_connection. This is the test that proves the two
 halves of the wire format agree; test_ws_crypto.py covers the failure modes in Python.
@@ -85,7 +85,7 @@ async def serving(token):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tree", ["extension-gecko", "extension-chromium"])
+@pytest.mark.parametrize("tree", ["extension-gecko", "extension-chromium", "extension-safari"])
 @pytest.mark.parametrize("kem", ["library", "native"])
 async def test_the_extension_wire_talks_to_the_server(tmp_path, tree, kem):
     token = secrets.token_urlsafe(32)

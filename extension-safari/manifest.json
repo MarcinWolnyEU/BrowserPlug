@@ -1,0 +1,61 @@
+{
+  "manifest_version": 2,
+  "name": "BrowserPlug",
+  "version": "1.1.0",
+  "description": "Browser extension that exposes data and functions to MCP clients via WebSocket",
+  "author": "Marcin Wolny",
+  "homepage_url": "https://github.com/MarcinWolnyEU/browserplug",
+  "default_locale": "en",
+  "icons": {
+    "48": "icons/app/icon-48.png",
+    "96": "icons/app/icon-96.png",
+    "128": "icons/app/icon-128.png"
+  },
+  "permissions": [
+    "tabs",
+    "storage",
+    "alarms",
+    "contextMenus",
+    "webRequest",
+    "webNavigation",
+    "clipboardWrite",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["config.js", "vendor/period-history.js", "vendor/anthropic-data.js", "vendor/openai-data.js", "vendor/copilot-data.js", "vendor/mistral-data.js", "vendor/kilocode-modelnames-data.js", "vendor/usage-sampler.js", "toolbar-icon.js", "version-skew.js", "connection-journal.js", "vendor/mlkem.js", "ws-crypto.js", "body-censor.js", "closed-roots.js", "viewports.js", "token-trust.js", "site-access.js", "background.js"],
+    "persistent": true
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content-main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ],
+  "browser_action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "BrowserPlug",
+    "default_icon": {
+      "16": "icons/toolbar/light/connecting/icon-16.png",
+      "24": "icons/toolbar/light/connecting/icon-24.png",
+      "32": "icons/toolbar/light/connecting/icon-32.png",
+      "48": "icons/toolbar/light/connecting/icon-48.png",
+      "64": "icons/toolbar/light/connecting/icon-64.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "browser_specific_settings": {
+    "safari": {
+      "strict_min_version": "18.4"
+    }
+  }
+}

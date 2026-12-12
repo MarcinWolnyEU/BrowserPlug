@@ -10,11 +10,12 @@ Three things have to agree, and none of them can see the other two at runtime:
 
   assets/icons/render.py   renders the art and installs the shipped subset
   toolbar-icon.js          builds "icons/toolbar/[<theme>/]<state>/icon-<size>.png"
-  the two manifests        name a static subset of the same tree
+  the three manifests      name a static subset of the same tree
 
-Both trees ship the same two glyph sets (light and dark ink) and pick between them at
-runtime: Firefox from its theme, Chromium from an offscreen document's matchMedia. Chromium
-alone also carries a static tile for its manifest `icons` key. The popup and options logos
+All trees ship the same two glyph sets (light and dark ink) and pick between them at
+runtime: Firefox from its theme, Chromium from an offscreen document's matchMedia, Safari from
+matchMedia in its background page. Chromium alone also carries a static tile for its manifest
+`icons` key. The popup and options logos
 name two more files, which live in icons/app/.
 """
 
@@ -28,7 +29,13 @@ import pytest
 import test_imports  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TREES = {"gecko": REPO_ROOT / "extension-gecko", "chromium": REPO_ROOT / "extension-chromium"}
+TREES = {
+    "gecko": REPO_ROOT / "extension-gecko",
+    "chromium": REPO_ROOT / "extension-chromium",
+    "safari": REPO_ROOT / "extension-safari",
+}
+# Manifest V2 trees name the toolbar button browser_action; chromium's V3 manifest calls it action.
+ACTION_KEY = {"gecko": "browser_action", "safari": "browser_action", "chromium": "action"}
 THEME_SEGMENTS = ("light", "dark")
 
 
@@ -66,7 +73,7 @@ def declared_icon_paths(tree: str) -> dict[str, str]:
     out = {}
     for size, rel in data.get("icons", {}).items():
         out[f"icons[{size}]"] = rel
-    action_key = "browser_action" if tree == "gecko" else "action"
+    action_key = ACTION_KEY[tree]
     for size, rel in data.get(action_key, {}).get("default_icon", {}).items():
         out[f"{action_key}.default_icon[{size}]"] = rel
     return out
@@ -171,15 +178,16 @@ def test_the_popup_and_options_logos_exist(tree):
             assert png_size(path) == (96, 96), f"{path.name} is {png_size(path)}"
 
 
-def test_the_two_trees_share_the_app_icon_art():
+@pytest.mark.parametrize("tree", ["chromium", "safari"])
+def test_the_trees_share_the_app_icon_art(tree):
     """icons/app/*.png is [shared] in parity.toml -- the manifest icon does not depend on the
     toolbar it is drawn on. This is the assertion that makes that classification true."""
     gecko_app = sorted((TREES["gecko"] / "icons" / "app").glob("*.png"))
     assert gecko_app, "no app icons shipped"
     for path in gecko_app:
-        twin = TREES["chromium"] / "icons" / "app" / path.name
-        assert twin.is_file(), f"{path.name} is missing from extension-chromium/icons/app/"
-        assert path.read_bytes() == twin.read_bytes(), f"{path.name} differs between trees"
+        twin = TREES[tree] / "icons" / "app" / path.name
+        assert twin.is_file(), f"{path.name} is missing from extension-{tree}/icons/app/"
+        assert path.read_bytes() == twin.read_bytes(), f"{path.name} differs between gecko and {tree}"
 
 
 def test_render_py_agrees_with_what_the_trees_ship():
