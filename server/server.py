@@ -130,7 +130,7 @@ from server.rpc.ws_rpc import WsRpc, WsRpcHooks
 # Naming a browser (brand tables, fork and edition logic, the ExtBrowser record), naming an
 # MCP client from the process table, the per-call telemetry slots, and the two reports
 # built from all of it. Each is built or called from here; none imports server.py.
-from server.browsers import browser_identity
+from server.browsers import browser_identity, webkit_identity
 from server.reporting import call_telemetry, client_identity
 from server.reporting.call_telemetry import CallTelemetry
 from server.reporting.reports import Reports, ReportSources
@@ -553,6 +553,12 @@ class BrowserPlugServer:
             return {}
         ident = client_identity.browser_instance_identity(
             client_identity.pid_for_local_port(port))
+        if ident.get("webkit_service"):
+            # Safari. Its socket is owned by a service every Safari profile shares, so no
+            # pid, exe path or brand may come from it (webkit_identity). The hello names it.
+            logger.debug("Extension socket owned by %s; the hello will name the browser",
+                         webkit_identity.NETWORKING_SERVICE_LABEL)
+            return {}
         return ident if ident.get("pid") and ident.get("is_browser") else {}
 
     def ws_lan_addresses(self):

@@ -30,6 +30,8 @@ from server.tools import tool_outcome
 
 from server.browsers import routing_notice
 
+from server.browsers import webkit_identity
+
 from server.browsers import default_browser as browser_pref
 
 from server.tools.server_facade import ServerFacade
@@ -370,11 +372,15 @@ class BrowserCalls:
             routed = self.routed_browser()
             ver = ((routed.version if routed is not None
                     else self.server.extension_version) or "unknown")
+            # The reload steps differ per browser; for Safari none has been measured, so
+            # it gets the sentence without them.
+            how = (webkit_identity.RELOAD_ADVICE
+                   if webkit_identity.is_webkit_engine(getattr(routed, "engine", None)) else
+                   "Reload the BrowserPlug extension (Firefox: about:debugging ▸ This Firefox "
+                   "▸ Reload; Chrome, Edge, Brave: the extensions page ▸ Reload) or install "
+                   "the freshly built package, then retry.")
             err += (f"; version skew: the connected extension (v{ver}) is older than this "
-                    "server's tool surface and does not implement this action. Reload the "
-                    "BrowserPlug extension (Firefox: about:debugging ▸ This Firefox ▸ Reload; "
-                    "Chrome, Edge, Brave: the extensions page ▸ Reload) or install "
-                    "the freshly built package, then retry.")
+                    f"server's tool surface and does not implement this action. {how}")
         # The file:// refusal is already a complete, MEASURED answer; whether a tab
         # was in fact created, the exact next call, the toggle that governs reading one, and
         # the current permission state. Wrapping it in "Error opening tab: Tabs API error:"
@@ -390,7 +396,66 @@ class BrowserCalls:
         # bypassed, enrich the extension's own error with the "switch to a Firefox" hint.
         if err and (ext_code == "PROXY_UNSUPPORTED" or "PROXY_UNSUPPORTED" in err):
             err = self.proxy_unsupported_hint() + err
+        # Safari's two site-access refusals: the text says what happened, that only the user
+        # can fix it, and that nothing was retried. The extension's message is not repeated
+        # unless it adds something.
+        site_code = self.site_access_code(response)
+        if err and site_code:
+            err = webkit_identity.site_access_error(site_code, self.extension_message(response))
         return err
+
+    def site_access_code(self, response: Dict[str, Any]) -> Optional[str]:
+        """SITE_ACCESS_PENDING / SITE_ACCESS_DENIED when this answer is one, else None.
+
+        The extension's own error frame (`data.code`) is believed whatever browser answered.
+        A match on the TEXT is believed only when the browser driven is Safari: on any other
+        engine the word can come from a page (`ReferenceError: SITE_ACCESS_DENIED is not
+        defined`) and must not be turned into Safari advice. Read from the answer itself, not
+        from error_of's reworded text, so a follow-up request can ask the same question."""
+        if not isinstance(response, dict):
+            return None
+        framed = webkit_identity.site_access_code(tool_outcome.extension_code(response), None)
+        if framed:
+            return framed
+        if not webkit_identity.is_webkit_engine(self.target_engine()):
+            return None
+        raw = response.get("error") if "error" in response else self.extension_message(response)
+        return webkit_identity.site_access_code(None, str(raw) if raw else None)
+
+    @staticmethod
+    def extension_message(response: Dict[str, Any]) -> Optional[str]:
+        """The message an extension put on its own error frame, or None."""
+        data = response.get("data") if isinstance(response, dict) else None
+        msg = data.get("message") if isinstance(data, dict) else None
+        return str(msg) if msg else None
+
+    def target_engine(self) -> Optional[str]:
+        """The engine of the browser this session drives ("gecko", "blink", "webkit"), or None
+        when nothing is routed or the engine is not known (a Firefox before its hello)."""
+        try:
+            target, _ = self.target_browser()
+        except Exception:
+            return None
+        engine = getattr(target, "engine", None)
+        return engine if isinstance(engine, str) else None
+
+    def webkit_proxy_error(self) -> Optional[str]:
+        """The refusal of any proxy request when the driven browser is Safari, else None.
+
+        Safari has no proxy API, so this holds whatever its hello says about
+        `proxy_supported`; it is not read from the hello because a build that omits the
+        field would read as supported (see proxy_capability_error). Names another connected
+        browser that can route a tab and holds the grant, when there is one."""
+        try:
+            target, _ = self.target_browser()
+        except Exception:
+            return None
+        if target is None or not webkit_identity.is_webkit_engine(getattr(target, "engine", None)):
+            return None
+        holder = self.proxy_capable_holder(exclude=target)
+        return webkit_identity.proxy_refusal(
+            target.describe(), holder.describe() if holder is not None else None,
+            holder.slot if holder is not None else None)
 
     def proxy_grant_hint(self) -> str:
         """The `proxy` arg is exposed when ANY connected browser holds the optional "proxy"
@@ -483,6 +548,8 @@ class BrowserCalls:
                     continue
                 if getattr(b, "engine", None) == "blink":
                     continue
+                if webkit_identity.is_webkit_engine(getattr(b, "engine", None)):
+                    continue        # Safari has no proxy API at all
                 pa = (getattr(b, "proxy_access", None) or {})
                 if pa.get("proxy_supported") is False:
                     continue
@@ -508,6 +575,15 @@ class BrowserCalls:
             return None
         if target is None:
             return None
+        if webkit_identity.is_webkit_engine(getattr(target, "engine", None)):
+            return self.webkit_proxy_error()
+        if (getattr(target, "provisional", False) is True
+                and str(getattr(target, "instance_id", "")).startswith("pending-")):
+            # A socket that has not said hello has no engine and no proxy facts yet; it
+            # reads as a Firefox, which would pass this gate on an assumption.
+            return (f"{target.describe()} has not finished connecting (no hello yet), so "
+                    "BrowserPlug does not know whether it can route a proxy; the call was "
+                    "not sent. Repeat the call in a moment.")
         pa = (getattr(target, "proxy_access", None) or {})
         if pa.get("proxy_supported") is not False:
             return None
@@ -523,6 +599,8 @@ class BrowserCalls:
         """Prefix for a PROXY_UNSUPPORTED extension error: this browser is Chromium and
         cannot route per-tab; name a Firefox that can (and holds the grant) if one is
         connected, so the agent can switch with one call."""
+        if webkit_identity.is_webkit_engine(self.target_engine()):
+            return (self.webkit_proxy_error() or "") + " Extension error: "
         holder = self.proxy_capable_holder()
         if holder is None:
             return ("This browser is Chromium-based and cannot do per-tab SOCKS routing "

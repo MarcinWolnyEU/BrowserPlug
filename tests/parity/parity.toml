@@ -1,10 +1,15 @@
-# BrowserPlug gecko/chromium parity registry (design.md D14).
+# BrowserPlug gecko/chromium/safari parity registry (design.md D14).
 #
 # ONE declarative source of truth read by tests/parity/test_parity.py. It records what
-# MUST correspond between extension-gecko/ (Firefox MV2) and extension-chromium/ (Chrome
-# MV3): byte-identical shared files, platform twins that legitimately diverge, chromium-only
-# additions, the JS-test twin map, integration-module engine exemptions, and the manifest
-# capability mapping. Every divergence is either MAPPED here or fails the validator.
+# MUST correspond between extension-gecko/ (Firefox MV2), extension-chromium/ (Chrome MV3)
+# and extension-safari/ (Safari MV2, persistent page): byte-identical shared files, platform
+# twins that legitimately diverge, per-engine additions, the JS-test twin map, integration-
+# module engine exemptions, and the manifest capability mapping. Every divergence is either
+# MAPPED here or fails the validator.
+#
+# Gecko is the single source of truth for every shared file (sync_common.py copies it to
+# both other trees). The one exception is content-main.js, a file only chromium and safari
+# carry: chromium is its source ([chromium_safari]).
 #
 # RULE FOR FUTURE AGENTS: when the validator fails, fix the CLASSIFICATION in this file only
 # if the divergence is design-sanctioned (design.md D5/D6/D7 gaps, the userScripts toggle,
@@ -14,6 +19,7 @@
 [trees]
 gecko    = "extension-gecko"
 chromium = "extension-chromium"
+safari   = "extension-safari"
 
 # ---------------------------------------------------------------------------------------
 # Invariant C — file classification. Every file in EITHER tree must be exactly one of:
@@ -22,8 +28,9 @@ chromium = "extension-chromium"
 # ---------------------------------------------------------------------------------------
 
 [shared]
-# Byte-identical between the two trees (sha256-equal). design.md D2. Relpaths are
-# tree-relative with forward slashes. _locales/** is expanded from `globs`.
+# Byte-identical in ALL THREE trees (sha256-equal; gecko is the source). design.md D2.
+# Relpaths are tree-relative with forward slashes. _locales/** is expanded from `globs`.
+# A file safari must not ship would need its own section, not an exemption here.
 files = [
   "automation.js",
   "options.html",
@@ -67,19 +74,26 @@ files = [
 globs = ["_locales/**/*.json", "icons/app/*.png", "icons/toolbar/*/*/*.png"]
 
 [platform_twins]
-# Present in BOTH trees, but intentionally diverge by engine (no byte-identity required).
-"background.js" = "MV2 persistent background page vs MV3 service worker; webRequest/proxy/StreamFilter/injection all differ (design.md D1/D4/D5)."
-"content.js"    = "gecko hooks the page console inline; chromium content.js is an ISOLATED-world relay of the MAIN world's __browserplugConsole events and __browserplugNetBody messages (design.md D3)."
-"manifest.json" = "manifest_version 2 vs 3; background/action/permission/host_permissions keys differ (design.md D2/D9)."
+# Present in ALL THREE trees, but intentionally diverge by engine (no byte-identity required).
+"background.js" = "MV2 persistent background page (gecko, safari) vs MV3 service worker (chromium); webRequest/proxy/StreamFilter/injection all differ (design.md D1/D4/D5). Safari is ported from gecko and reaches tabs through site-access.js, returns injected results by message and captures with captureVisibleTab (.tmp/dev-docs/safari-port.md, section 3)."
+"content.js"    = "gecko hooks the page console inline; chromium and safari content.js are ISOLATED-world relays of the MAIN world's __browserplugConsole events and __browserplugNetBody messages from content-main.js (design.md D3)."
+"manifest.json" = "manifest_version 2 (gecko, safari) vs 3 (chromium); background/action/permission/host_permissions keys differ (design.md D2/D9); safari carries its own browser_specific_settings.safari and a MAIN-world content script."
 
 [chromium_only]
-# Files that exist ONLY in extension-chromium/ (no gecko counterpart), each design-sanctioned.
-"config.js"       = "BUILD_CONFIG bake target for the test harness (null in production); the sqlite-stamp analog for MV3 (design.md D12)."
+# Files that exist ONLY in extension-chromium/ (no gecko or safari counterpart), each
+# design-sanctioned. content-main.js and config.js are not here: safari carries them too
+# ([chromium_safari]).
 "shim.js"         = "importScripts'd first in the SW; sets globalThis.browser = browser||chrome so shared idioms/vendor data modules run unchanged (design.md D2)."
 "scheme-probe.js" = "importScripts'd in the SW: keeps an offscreen document alive and forwards the colour scheme it reports to toolbar-icon.js setTheme(). Gecko's background page reads theme.getCurrent()/matchMedia itself."
 "offscreen.html"  = "the offscreen document (reason MATCH_MEDIA) scheme-probe.js creates; an MV3 worker has no matchMedia."
 "offscreen.js"    = "the offscreen page's script: runs matchMedia('(prefers-color-scheme: dark)') and reports it to the worker."
-"content-main.js" = "MAIN-world content script (world:MAIN, document_start): CSP-immune console hook + fetch/XHR body-capture wrapper (design.md D3/D5)."
+
+[chromium_safari]
+# Files that exist in chromium AND safari but not in gecko. mode = "identical": byte-equal in
+# both, chromium is the source (sync_common.py copies it to safari). mode = "twin": present in
+# both, allowed to differ. Every row carries a reason.
+"content-main.js" = { mode = "identical", reason = "MAIN-world content script (world:MAIN, document_start): CSP-immune console hook + fetch/XHR body-capture wrapper (design.md D3/D5). Safari honours world:MAIN in an MV2 manifest and has no filterResponseData, so it needs the same wrapper and runs the same file unchanged; a fork of the two would give one engine different captured bodies and console entries." }
+"config.js"       = { mode = "twin", reason = "BUILD_CONFIG bake target for the test harness (null in production); the sqlite-stamp analog for engines whose harness cannot seed storage (design.md D12). Same role and the same release value in both; the comments differ because chromium importScripts it and safari lists it first in background.scripts. build_xpi.py refuses to pack either unless it is the release value." }
 
 [gecko_only]
 # Files that exist ONLY in extension-gecko/, one relpath per row. None today — every
@@ -87,11 +101,20 @@ globs = ["_locales/**/*.json", "icons/app/*.png", "icons/toolbar/*/*/*.png"]
 # present so a future gecko-only file must be classified here with a reason rather than
 # silently failing exhaustiveness. Whole DIRECTORIES go in [gecko_only_globs]
 
+[safari_only]
+# Files that exist ONLY in extension-safari/, one relpath per row.
+"site-access.js" = "Safari grants no site access at install: a tab call on an ungranted site hangs behind a prompt. This module computes siteAccess from permissions.contains, bounds every tab call at 3 s and maps the denial (safari-port.md, section 4). No other engine has the problem."
+
+[safari_only_globs]
+# Whole directories that exist only in extension-safari/. None today (safari ships the app and
+# toolbar icons it shares with gecko, and no static tile). The section is here so a future
+# generated asset tree is classified by pattern with a reason, like [chromium_only_globs].
+
 [chromium_only_globs]
 "icons/tile/*.png" = "the static dark TILE for the two places a browser draws the extension icon on a surface toolbar-icon.js does not control (the manifest `icons` 16 and 32 keys: chrome://extensions and the like). Rendered by assets/icons/render.py."
 
 # ---------------------------------------------------------------------------------------
-# Invariant A — action-string set parity between the two background.js.
+# Invariant A — action-string set parity between the three background.js.
 # ---------------------------------------------------------------------------------------
 [action_strings]
 # Minimum action strings each background.js must yield (guards a regex that matches nothing).
@@ -100,8 +123,9 @@ globs = ["_locales/**/*.json", "icons/app/*.png", "icons/toolbar/*/*/*.png"]
 # regex reads camelCase verbs too.
 # Recompute this number when actions move; never lower it to paper over a parse failure.
 floor = 32
-# Case labels present in only ONE tree, each with a reason below. Empty today: the two
-# trees expose the identical 32 actions (incl. the 6 test.* helpers).
+# Case labels a tree may lack (or carry alone), each with a reason below. Empty today: the
+# three trees expose the identical 32 actions (incl. the 6 test.* helpers). A capability an
+# engine cannot offer still has its `case`, answering a structured error (safari-port.md, 1).
 exempt = []
 [action_strings.reasons]
 # "area.verb" = "why this action exists in only one engine"
@@ -135,7 +159,8 @@ floor = 17
 # Invariant D — disposition of every JS test. Exhaustive in BOTH directions:
 #   - every tests/js/*.test.mjs is classified in [js_tests.gecko]
 #   - every tests/js-chromium/*.test.mjs is classified in [js_tests.chromium]
-# scope ∈ {shared, twin, gecko_only, chromium_only}. See design.md D13.
+# scope ∈ {shared, twin, gecko_only, chromium_only}; tests/js-safari/ rows are {twin, safari_only}
+# (see [js_tests.safari]). See design.md D13.
 # ---------------------------------------------------------------------------------------
 [js_tests.gecko]
 "automation.test.mjs"               = { scope = "shared" }
@@ -226,6 +251,47 @@ floor = 17
 "scheme-probe.test.mjs"      = { scope = "chromium_only", reason = "scheme-probe.js and offscreen.js exist only on Chromium: the MATCH_MEDIA offscreen document that tells the worker light or dark mode, which gecko's background page reads itself." }
 "content-relay.test.mjs"     = { scope = "chromium_only", reason = "two-realm content.js + content-main.js console/D5a net_body relay (20-entry/300ms/500-cap batching); no gecko counterpart because gecko hooks the console inline (design.md D3)." }
 
+[js_tests.safari]
+# tests/js-safari/*.test.mjs. scope = "twin" names the gecko test it twins (`of`); every gecko
+# twin-scoped test is either twinned here or listed in [safari_twin_gaps] with a reason (D checks
+# both directions). scope = "safari_only" is for code only the Safari tree has.
+"actdelta.test.mjs"          = { scope = "twin", of = "actdelta.test.mjs" }
+"acttimeout.test.mjs"        = { scope = "twin", of = "acttimeout.test.mjs" }
+"actwait.test.mjs"           = { scope = "twin", of = "actwait.test.mjs" }
+"censor-glue.test.mjs"       = { scope = "twin", of = "censor-glue.test.mjs" }
+"closed-roots-glue.test.mjs" = { scope = "twin", of = "closed-roots-glue.test.mjs" }
+"connection.test.mjs"        = { scope = "twin", of = "connection.test.mjs" }
+"console-flush.test.mjs"     = { scope = "twin", of = "console-flush.test.mjs" }
+"fileaccess.test.mjs"        = { scope = "twin", of = "fileaccess.test.mjs" }
+"fileurl.test.mjs"           = { scope = "twin", of = "fileurl.test.mjs" }
+"identity.test.mjs"          = { scope = "twin", of = "identity.test.mjs" }
+"journal.test.mjs"           = { scope = "twin", of = "journal.test.mjs" }
+"navdiag.test.mjs"           = { scope = "twin", of = "navdiag.test.mjs" }
+"neterror.test.mjs"          = { scope = "twin", of = "neterror.test.mjs" }
+"observability.test.mjs"     = { scope = "twin", of = "observability.test.mjs" }
+"pageread.test.mjs"          = { scope = "twin", of = "pageread.test.mjs" }
+"refstale.test.mjs"          = { scope = "twin", of = "refstale.test.mjs" }
+"requests-capture.test.mjs"  = { scope = "twin", of = "requests-capture.test.mjs" }
+"testgate.test.mjs"          = { scope = "twin", of = "testgate.test.mjs" }
+"tokenbootstrap.test.mjs"    = { scope = "twin", of = "tokenbootstrap.test.mjs" }
+"toolbar-icon.test.mjs"      = { scope = "twin", of = "toolbar-icon.test.mjs" }
+"site-access.test.mjs"       = { scope = "safari_only", reason = "site-access.js exists only in the Safari tree: the siteAccess state, the 3 s guard that turns a hang behind Safari's per-site prompt into SITE_ACCESS_PENDING, the denial mapping and the tab de-duplication (safari-port.md, section 4). The module is loaded as a classic script in a vm context with a stub browser." }
+"inject.test.mjs"            = { scope = "safari_only", reason = "execInTab/pageEnvelope: Safari's tabs.executeScript returns [null] for a throw and does not await a Promise, so the page code is wrapped and answers by runtime.sendMessage with a correlation id (safari-port.md, section 3). Sliced from background.js and run with the real site-access.js against stand-in page frames; no other engine has this layer." }
+"boot.test.mjs"              = { scope = "safari_only", reason = "evaluates manifest.json's background.scripts in one vm context against a browser with only the namespaces and events Safari MV2 has, and fails on any top-level exception (an unguarded proxy/sidebarAction/history listener kills the whole page); also the fail-closed contract when config.js is missing. Gecko and chromium have these namespaces, so the failure exists only on Safari." }
+"popup-safari.test.mjs"       = { scope = "safari_only", reason = "the shared popup on Safari (the page is byte-identical in all three trees, its behaviour is not): no tabs.query on open because it would raise Safari's per-site prompt, the status line taken from the background's message because Safari's badge colour is always red, the site-access notice and card, and no file:// Risk box or proxy card for features Safari lacks. Evaluates the real popup.html and popup.js under jsdom with a browser object that answers as Safari does." }
+"page-guards.test.mjs"       = { scope = "safari_only", reason = "round-2 rules that exist only because Safari holds a tab call behind a per-site prompt, types a subframe request main_frame, returns one picture of whichever tab is active and hides a throw inside an injected file: body-capture broadcasts that never list tabs without all-sites access, tab calls bounded by the guard, usage fetches gated on permissions.contains, the normalised request type, the harness request listeners, the Trusted Types refusal, bitmap-scale stitching, the active-tab check around captureVisibleTab, the baked-port fail-closed rule and the file that threw while loading. Boots the real background.js on Safari's API surface." }
+
+[safari_twin_gaps]
+# gecko twin-scoped tests with NO safari twin yet, each with the reason. A row leaves this list the
+# day its twin lands in tests/js-safari/ and [js_tests.safari].
+"usage-sampler.test.mjs" = "not ported yet: it slices the provider-usage-settings block of background.js by five anchors and Safari's copy lacks 'const PROVIDER_MODE_DEFAULTS = {'; the sampler itself (vendor/usage-sampler.js) is shared and covered by the gecko run. The arming glue in Safari's background.js is untested."
+"viewports-glue.test.mjs" = "not ported yet: Safari's viewports glue is gecko's page protocol with a captureVisibleTab capture, so neither the gecko test (captureTab model, 33 of 106 cases fail against the Safari tree) nor the chromium twin (viewportReady, pass packing) fits, and the 1,750-line stub world has to be reworked. Untested: viewports.capture and the router lines on Safari."
+
+[js_floors]
+# Minimum tests under tests/js-safari/ that slice extension-safari/background.js (invariant E). The
+# exact count today; lower it never, raise it when twins are added.
+safari_background_slicers = 21
+
 [twins]
 # Invariant D/E — gecko test filename -> chromium twin filename (both must exist on disk,
 # gecko reading extension-gecko/, chromium reading extension-chromium/). Same basenames here.
@@ -278,6 +344,15 @@ floor = 17
 # construction via AST and requires it to be listed here.
 "test_real_firefox_communication.py" = { engine = "firefox", scope = "partial", inline_engine_tests = ["test_extension_configuration_persistence"], reason = "SUBJECT is the gecko profile-config carrier itself: it asserts the extension's settings landed in <profile>/storage-sync-v2.sqlite, which is the Firefox harness's port-seeding mechanism. Chromium seeds the equivalent through the config.js bake (design.md D11), a different mechanism covered by the chromium harness bring-up. Its other 2 non-parametrized tests launch no browser (raw websockets against BrowserPlugServer) and are engine-neutral." }
 
+# Safari has NO integration coverage, and this says so on purpose. The parametrized
+# server_with_extension fixture runs firefox and chromium only; no module carries a safari_only
+# marker or builds a SafariTestManager. Invariant G fails if that changes without this section
+# changing too.
+[integration_safari]
+fixture_runs_safari = false
+covered_modules = []
+reason = "no Safari integration harness exists yet. Safari integration can only run on a Mac with Safari already open and Settings > Developer > Allow unsigned extensions on (that switch resets whenever Safari quits), loading the baked tree as a temporary extension, and ticking the extension's checkbox needs a person (safari-port.md, section 6); it is not part of CI. The engine name `safari` and the `safari_only` marker are in the vocabulary so the first module can be registered honestly."
+
 # Partial (per-method) engine exemptions — the module still runs parametrized on both engines
 # for its other tests; these named methods carry a firefox_only marker. Recorded for
 # documentation; invariant G verifies each such marker call carries a reason string.
@@ -313,6 +388,8 @@ actCountsSame / actMeasureSettled / actZipCounts / actEffect and the before/afte
 runActSteps). That makes its code-identity load-bearing in a new way: the count and node
 deltas it produces are NUMBERS the agent reads back, so a drift means the same page answers
 "+8 rows" on one engine and "no change" on the other."""
+safari_substitutions = [["browser.tabs.get(", "getTab("]]
+safari_substitution_reason = """Safari's tabs.get hangs behind its per-site permission prompt on a site the user has not allowed, so every Safari read of a tab goes through getTab(), which runs behind site-access.js (3 s bound, SITE_ACCESS_PENDING). That is the ONLY sanctioned difference: gecko's copy calls browser.tabs.get() directly. A safari line that still says browser.tabs.get( no longer equals the substituted gecko line and fails here."""
 
 [[identical_blocks]]
 name  = "navigation landing diagnostics"
@@ -327,6 +404,8 @@ tree's copy drifts, an agent gets a different answer about whether it landed whe
 depending on which browser it happens to be driving. The two redirect MODELS differ (gecko
 replaces the channel, chromium keeps one requestId) but the backwards scan is correct under
 both, so each tree words that note on its own comment line and the code stays identical."""
+safari_substitutions = [["browser.tabs.get(", "getTab("]]
+safari_substitution_reason = """Same single difference as the block above: navUrlBefore reads the tab through getTab() on Safari, behind site-access.js, where gecko calls browser.tabs.get() directly."""
 
 # ---------------------------------------------------------------------------------------
 # Invariant F — manifest capability correspondence, and Invariant H — version lockstep.
@@ -339,16 +418,16 @@ chromium_manifest_version = 3
 # Every entry in extension-gecko/manifest.json "permissions" + "optional_permissions".
 # chromium = the MV3 permission it maps to, or "absent" (dropped by design, with a reason),
 # or "host_permissions" (moved out of the permissions array in MV3).
-tabs               = { chromium = "tabs" }
-storage            = { chromium = "storage" }
-alarms             = { chromium = "alarms" }
-menus              = { chromium = "contextMenus", reason = "MV3 renamed the menus permission to contextMenus." }
-webRequest         = { chromium = "webRequest", note = "observe-only in MV3 (no blocking)." }
-webRequestBlocking = { chromium = "absent", reason = "blocking webRequest was removed in MV3; the StreamFilter/Accept-Encoding body-capture path is gecko-only (design.md D5)." }
-webNavigation      = { chromium = "webNavigation" }
-clipboardWrite     = { chromium = "clipboardWrite", note = "the popup/options copy buttons; clipboardRead was dropped 2026-08-03 with content.read_clipboard." }
-"<all_urls>"       = { chromium = "host_permissions", reason = "MV3 moves host match patterns from permissions to host_permissions (design.md D9)." }
-proxy              = { chromium = "proxy", note = "optional on gecko, REQUIRED on chromium: Chrome rejects proxy under optional_permissions (\"cannot be listed as optional\"). Per-tab routing is impossible on Blink (chrome.proxy is global-only), so the permission backs the browser-wide proxy, which stays off until the user turns on the popup switch (.tmp/dev-docs/proxy-connections.md)." }
+tabs               = { chromium = "tabs", safari = "tabs" }
+storage            = { chromium = "storage", safari = "storage" }
+alarms             = { chromium = "alarms", safari = "alarms" }
+menus              = { chromium = "contextMenus", safari = "contextMenus", reason = "MV3 renamed the menus permission to contextMenus." }
+webRequest         = { chromium = "webRequest", safari = "webRequest", note = "observe-only in MV3 (no blocking)." }
+webRequestBlocking = { chromium = "absent", safari = "absent", safari_reason = "Safari has no blocking webRequest (all eight events are observe-only) and no filterResponseData; response bodies come from the MAIN-world fetch/XHR wrapper in content-main.js, as on Chromium (safari-port.md, section 3).", reason = "blocking webRequest was removed in MV3; the StreamFilter/Accept-Encoding body-capture path is gecko-only (design.md D5)." }
+webNavigation      = { chromium = "webNavigation", safari = "webNavigation" }
+clipboardWrite     = { chromium = "clipboardWrite", safari = "clipboardWrite", note = "the popup/options copy buttons; clipboardRead was dropped 2026-08-03 with content.read_clipboard." }
+"<all_urls>"       = { chromium = "host_permissions", safari = "<all_urls>", safari_reason = "MV2 keeps host patterns in permissions. Safari grants nothing at install whatever the manifest says: the user must choose Always Allow on Every Website, which site-access.js reads from permissions.contains (safari-port.md, section 4).", reason = "MV3 moves host match patterns from permissions to host_permissions (design.md D9)." }
+proxy              = { chromium = "proxy", safari = "absent", safari_reason = "Safari has no proxy API: the hello says proxy_supported false and a proxy argument gets the structured unsupported-proxy error (safari-port.md, section 3).", note = "optional on gecko, REQUIRED on chromium: Chrome rejects proxy under optional_permissions (\"cannot be listed as optional\"). Per-tab routing is impossible on Blink (chrome.proxy is global-only), so the permission backs the browser-wide proxy, which stays off until the user turns on the popup switch (.tmp/dev-docs/proxy-connections.md)." }
 
 [manifest.chromium_additions]
 # Chromium permissions with NO gecko counterpart — each an intentional MV3 addition.
@@ -361,6 +440,28 @@ offscreen   = "chrome.offscreen hosts the MATCH_MEDIA document scheme-probe.js u
 # host_permissions entries beyond <all_urls> (which is accounted for by the gecko <all_urls> row).
 "http://127.0.0.1/*" = "explicit loopback host permission for the /ws-token bootstrap fetch; gecko reaches it via <all_urls> (design.md D9)."
 "http://localhost/*" = "explicit loopback host permission for the /ws-token bootstrap fetch; gecko reaches it via <all_urls> (design.md D9)."
+
+[manifest.safari]
+# What extension-safari/manifest.json must look like (invariant F, test_F_safari_manifest_capabilities),
+# on top of the permission mapping in [manifest.gecko_permissions] (the `safari =` column).
+reason = "Safari takes a Manifest V2 persistent background page: it is the only form that held the WebSocket (a V3 service worker does not run at all, and a V3 background page is destroyed 30 s after the last event). It has no sidebar, no proxy, no blocking webRequest and no scripting/userScripts/history, and honours world MAIN in an MV2 content script (safari-port.md, sections 1 and 3)."
+manifest_version = 2
+persistent = true
+action_key = "browser_action"
+# Top-level or dotted keys the Safari manifest must NOT carry.
+forbidden_keys = ["sidebar_action", "side_panel", "action", "optional_permissions", "host_permissions", "content_security_policy", "minimum_chrome_version", "browser_specific_settings.gecko", "browser_specific_settings.gecko_android", "background.service_worker"]
+required_keys = ["browser_specific_settings.safari", "browser_specific_settings.safari.strict_min_version"]
+# background.scripts: config.js first (fail closed), background.js last, site-access.js present.
+# The rest must be gecko's list in gecko's order.
+first_script = "config.js"
+last_script = "background.js"
+required_scripts = ["config.js", "site-access.js", "background.js"]
+# The one content script allowed (and required) to run in world MAIN.
+main_world_script = "content-main.js"
+
+[manifest.safari_additions]
+# Safari permissions with NO gecko counterpart. None today: the Safari manifest asks for exactly
+# gecko's list minus webRequestBlocking and proxy.
 
 [manifest.key_mapping]
 # Non-permission top-level manifest keys that differ by engine (each accounted for).

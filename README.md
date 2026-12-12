@@ -96,7 +96,7 @@ What it can reach:
 
 | MCP | Your logged-in session | Chrome | Firefox | Safari | Remote in LAN | Remote external IP | Proxy connections | Content filtering | Collects telemetry |
 |---|---|---|---|---|---|---|---|---|---|
-| BrowserPlug | always | yes, plus Edge and Brave | yes, plus other Gecko browsers, including Firefox for Android | no | yes: browsers on other LAN machines connect with a device token over an encrypted socket; `/mcp` itself is loopback only | yes, in WAN mode (same socket; the HTTP port has no TLS, a tunnel is advised) | per-tab SOCKS4/5 and Tor, off until you allow it; no HTTP, PAC or authenticated proxies; Chromium switches the whole browser | headers always redacted, body censoring and custom patterns opt-in, output caps; no site allow or block list | none; the usage panels call claude.ai and github.com with your cookies (on by default) and chatgpt.com once you enable its panel; each can be switched off |
+| BrowserPlug | always | yes, plus Edge and Brave | yes, plus other Gecko browsers, including Firefox for Android | yes, on macOS: not in a store yet, you build it from source ([docs/install.md](docs/install.md)) | yes: browsers on other LAN machines connect with a device token over an encrypted socket; `/mcp` itself is loopback only | yes, in WAN mode (same socket; the HTTP port has no TLS, a tunnel is advised) | per-tab SOCKS4/5 and Tor, off until you allow it; no HTTP, PAC or authenticated proxies; Chromium switches the whole browser; Safari has no proxy support | headers always redacted, body censoring and custom patterns opt-in, output caps; no site allow or block list | none; the usage panels call claude.ai and github.com with your cookies (on by default) and chatgpt.com once you enable its panel; each can be switched off |
 | Playwright MCP | opt-in: `--extension` (Chromium browsers) or `--cdp-endpoint` to a Chrome with a debugging port | yes | yes, not your logged-in session | no (its WebKit build is not Safari) | yes: `--cdp-endpoint` or `--endpoint` to any host, no auth or TLS added | same flags, any address | `--proxy-server` (HTTP, SOCKS5); credentials only in the config file | `--allowed-origins` and `--blocked-origins` (documented as not a security boundary), `--secrets` masking, file-system guard | none found |
 | chrome-devtools-mcp | opt-in: `--autoConnect` (Chrome 144+, you click Allow) or `--browserUrl` / `--wsEndpoint` | yes | no | no | yes: `--browserUrl` / `--wsEndpoint`; the debug port has no auth or TLS, its docs advise an SSH tunnel | same flags, tunnel advised | `--proxyServer`, no auth, only for a Chrome it launches | `--blockedUrlPattern` / `--allowedUrlPattern`, `--no-javascript-evaluation`, `--redactNetworkHeaders` (off by default) | yes: usage statistics to Google by default (`--no-usage-statistics`), CrUX lookups for traces (`--no-performance-crux`) and a daily npm update check |
 | Selenium MCP | no attach route; a real profile passed in `arguments` starts a new browser and fails if the profile is open | yes | yes, not your logged-in session | yes, macOS only | only through `SELENIUM_REMOTE_URL`, undocumented, new session each time | same variable, any address | none in the MCP; Chrome and Edge take `--proxy-server` through `arguments` | none | yes: Selenium Manager posts to plausible.io on every `start_browser` (`SE_AVOID_STATS=true` stops it) |
@@ -143,12 +143,14 @@ Tor. [PRIVACY.md](PRIVACY.md) lists every host contacted and what is stored wher
 
 ## Quick start
 
-You need Git, **Python 3.11+** (the server runs on 3.11 or 3.12), and Firefox 140+ or
-Chrome, Edge, Brave or Naver Whale 138+.
+You need Git, **Python 3.11+** (the server runs on 3.11 or 3.12), and Firefox 140+,
+Chrome, Edge, Brave or Naver Whale 138+, or Safari on macOS (built from source, not yet
+released in a store).
 [docs/install.md](docs/install.md) has the details and the uv alternative.
 
 Windows and macOS are the tested platforms. The macOS runs were on macOS 27 on Apple Silicon,
-with Firefox Developer Edition and Chrome for Testing or Chrome Canary. The test suite does
+with Firefox Developer Edition, Chrome for Testing or Chrome Canary, and Safari 27. Safari
+has no automated browser tests yet; it was checked by hand. The test suite does
 not cover Linux (only the Tor bundle has a Linux container test), so treat Linux as untested.
 
 ### 1. Get the code and set up Python

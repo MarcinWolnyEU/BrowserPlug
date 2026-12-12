@@ -366,6 +366,9 @@
     <!-- Shown by renderVersionNotice() while the toolbar badge reads "!". The link's href
          comes from version-skew.js. -->
     <div class="pp-notice" id="versionNotice" hidden>This extension is newer than the BrowserPlug server it is connected to. <a id="versionNoticeLink" href="#">How to update</a></div>
+    <!-- Safari only (renderSiteAccess in popup.js unhides it): until the user allows the
+         extension on every website, tools that touch a page stall behind Safari's prompt. -->
+    <div class="pp-notice" id="siteAccessNotice" hidden>Safari has not allowed BrowserPlug on every website, so tools that touch a page can stall or fail. In Safari open <strong>Settings ▸ Extensions ▸ BrowserPlug</strong> and click <strong>Always Allow on Every Website</strong>.</div>
 
     <!-- Server + every connected browser + every MCP client, one row each. Several
          browsers connected at once is a SUPPORTED state (each gets its own row,
@@ -379,6 +382,20 @@
 
   <!-- ---------- Permissions ---------- -->
   <section class="pane" id="pane-permissions" data-pane="permissions" role="tabpanel" aria-labelledby="tab-permissions" hidden>
+    <!-- Safari only: popup.js unhides it while the extension is not allowed on every website. -->
+    <div class="card site-access" id="siteAccessCard" hidden>
+      <div class="card-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        <h2>Website access (Safari)</h2>
+        <span id="siteAccessIndicator" class="state unknown">…</span>
+      </div>
+      <div id="siteAccessText" class="card-desc">Checking…</div>
+      <div id="siteAccessDetails" class="perm-body">
+        <p>Safari lets an extension work only on the websites you allow. Until BrowserPlug is allowed on every website, a tool that reads or drives a page of another site waits for Safari's own permission prompt (which also holds that page's load) and fails with <code>SITE_ACCESS_PENDING</code> or <code>SITE_ACCESS_DENIED</code> if it is not answered.</p>
+        <p>To fix it: in Safari open <strong>Settings ▸ Extensions ▸ BrowserPlug</strong> and click <strong>Always Allow on Every Website</strong>. Answering a prompt with <strong>Always Allow</strong> and <strong>Remember for other websites</strong> ticked does the same.</p>
+        <p class="risk"><strong>Risk:</strong> with access to every website, any MCP client connected to BrowserPlug can read and drive any page you have open, including the ones you are logged into.</p>
+      </div>
+    </div>
     <div class="card file-access">
       <div class="card-head">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -389,7 +406,7 @@
       <div id="fileAccessDetails" class="perm-body">
         <p id="fileAccessDesktopHow">The browser doesn't let an extension <em>open</em> a <code>file://</code> URL itself. To work with a local file, <strong>you</strong> open it (paste <code>file:///…</code> in the address bar, or <span id="fileOpenShortcut">Ctrl+O</span>). BrowserPlug can then read that tab.</p>
         <p id="fileAccessMobileWhy" hidden>Firefox for Android cannot open <code>file://</code> <strong>at all</strong>, not just for extensions. Typing <code>file:///</code> in its address bar does nothing; the capability was dropped in the Fenix rewrite and has not come back (Bugzilla 1806171, open since 2022). So there is no tab for BrowserPlug to read and nothing to turn on: the desktop permission lives in <code>about:addons</code> ▸ Permissions, a page Firefox for Android does not have either. There is no workaround on the phone; use a desktop browser for local files.</p>
-        <p class="risk"><strong>Risk:</strong> while reading is enabled, any MCP client connected to BrowserPlug can read the contents of local files you open (and a page opened from <code>file://</code> can reach other local files).</p>
+        <p class="risk" id="fileAccessRisk"><strong>Risk:</strong> while reading is enabled, any MCP client connected to BrowserPlug can read the contents of local files you open (and a page opened from <code>file://</code> can reach other local files).</p>
         <p id="fileAccessEnableHelp" hidden>To enable reading: open <a href="#" id="openAddons"><code>about:addons</code></a> ▸ BrowserPlug ▸ Permissions and turn on <strong>“Access local files on your computer”</strong> (Firefox 153+), then Re-check.</p>
         <p id="fileAccessChromiumHelp" hidden>To enable reading: go to <a href="#" id="openExtensionPageFiles">the extensions page</a>, turn on <strong>Allow access to file URLs</strong>, then Re-check.</p>
         <div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" id="fileAccessRecheck">Re-check</button></div>

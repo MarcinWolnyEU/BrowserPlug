@@ -332,3 +332,12 @@ def read_failed_line(err: Any, tab_id: Optional[int]) -> str:
     """
     return (f"\n  READ FAILED after a successful navigation: {err} — the tab DID move "
             f"(see above); retry the read alone with {_page_read_call(tab_id)}.")
+
+
+def read_refused_line(err: Any) -> str:
+    """The same line for a read leg Safari refused for want of site access (SITE_ACCESS_*).
+
+    No retry clause: the error text already says what the user must change first, and a
+    read sent before that raises another Safari prompt."""
+    return (f"\n  READ FAILED after a successful navigation: {err} — the tab DID move "
+            "(see above).")

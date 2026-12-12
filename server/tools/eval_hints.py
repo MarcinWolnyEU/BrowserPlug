@@ -36,15 +36,18 @@ _FRAMEWORK_MARKERS = (
     "_reactFiber", "__reactFiber", "__reactProps", "__vue",
 )
 
-_NOTE = (
+_NOTE_BASE = (
     "NOTE: this EMPTY result may mean the value is INVISIBLE FROM THE ISOLATED "
     "WORLD, not that it is absent. The isolated (content-script) world cannot see "
     "page-JS expando properties or framework internals that the page's own scripts "
     "set on DOM nodes or globals (e.g. el.__vueParentComponent, React fiber keys, "
     "$nuxt) — they read as undefined/empty here. Retry with world:\"main\" to run "
-    "in the page's own world (on Firefox you can also read them via "
-    "window.wrappedJSObject.<name>)."
+    "in the page's own world"
 )
+_NOTE = (_NOTE_BASE + " (on Firefox you can also read them via "
+         "window.wrappedJSObject.<name>).")
+# Safari has no wrappedJSObject, so the Firefox clause would send it to an API it lacks.
+_NOTE_WEBKIT = _NOTE_BASE + "."
 
 
 # Agent-experience feedback, 2026-08-03. `document.cookie` NEVER includes HttpOnly
@@ -172,7 +175,7 @@ def _reads_page_world_internal(code: str) -> bool:
     return any(marker in code for marker in _FRAMEWORK_MARKERS)
 
 
-def isolated_world_blindspot_note(code: str, world: str, result) -> str:
+def isolated_world_blindspot_note(code: str, world: str, result, engine=None) -> str:
     """Return a one-paragraph NOTE (or "") warning that an empty isolated-world
     result is likely an isolated-world blind spot rather than a real absence.
 
@@ -184,7 +187,8 @@ def isolated_world_blindspot_note(code: str, world: str, result) -> str:
       * the result is empty (None / [] / {}).
 
     Plain DOM code that returns undefined (e.g. an element `.click()`) never
-    matches, so the note is signal, not noise.
+    matches, so the note is signal, not noise. `engine` is the driven browser's: Safari's
+    note leaves out the Firefox-only wrappedJSObject clause.
     """
     if world != "isolated":
         return ""
@@ -194,4 +198,4 @@ def isolated_world_blindspot_note(code: str, world: str, result) -> str:
         return ""
     if not _reads_page_world_internal(code):
         return ""
-    return _NOTE
+    return _NOTE_WEBKIT if engine == "webkit" else _NOTE

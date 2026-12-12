@@ -11,13 +11,14 @@ This module is that missing number, and it is deliberately the ONLY place it
 lives on the Python side: server.py and launcher.py both import it, so they can
 never disagree (the same rule mcp_port.py enforces for the port policy).
 
-KEEP IT IN LOCKSTEP with both extension manifests and package.json:
+KEEP IT IN LOCKSTEP with the three extension manifests and package.json:
     extension-gecko/manifest.json     "version"
     extension-chromium/manifest.json  "version"
+    extension-safari/manifest.json    "version"
     package.json                      "version"
     shared-py/browserplug_shared/version.py                 __version__      <- this file
 Parity invariant H (tests/parity/test_parity.py::test_H_version_lockstep) fails
-the build if any of the four drifts, so bumping one means bumping all four.
+the build if any of the five drifts, so bumping one means bumping all five.
 
 Stdlib-only and import-cheap on purpose: launcher.py imports it before it has
 decided whether a server even exists.

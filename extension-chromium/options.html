@@ -789,6 +789,9 @@
            a shared file and Chrome would inherit anything baked in. */
         body[data-platform="android"] .desktop-only { display: none; }
         body:not([data-platform="android"]) .mobile-only { display: none; }
+        /* Safari has no sidebar and no detached window: the picker offers Popup and Separate tab. */
+        body[data-browser="safari"] .surface-card[data-surface="detached"],
+        body[data-browser="safari"] .surface-card[data-surface="sidebar"] { display: none; }
 
         .surface-name {
             font-size: 13px;
@@ -2315,7 +2318,7 @@
                             page_snapshot, page_act, waits and page_read. The switch covers closed roots
                             only. Overlays drawn in open shadow roots are always read, page_screenshot shows
                             overlay pixels whatever the setting, and page_eval runs any code the agent sends
-                            (in Firefox that code can read closed roots itself). Off by default. It applies
+                            (<span id="closedRootsEvalNote">in Firefox that code can read closed roots itself</span>). Off by default. It applies
                             to this browser only and is not synced.
                         </div>
                     </div>

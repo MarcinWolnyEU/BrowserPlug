@@ -1,5 +1,5 @@
 """
-Parsing / filesystem helpers for the gecko<->chromium parity validator (design.md D14).
+Parsing / filesystem helpers for the gecko/chromium/safari parity validator (design.md D14).
 
 Stdlib only (tomllib, re, hashlib, pathlib, json) — the parity suite runs with NO browser
 and no third-party deps. All extraction is text/JSON based; every extractor floor-guards
@@ -25,7 +25,11 @@ REGISTRY_PATH = PARITY_DIR / "parity.toml"
 
 JS_GECKO_DIR = TESTS_DIR / "js"
 JS_CHROMIUM_DIR = TESTS_DIR / "js-chromium"
+JS_SAFARI_DIR = TESTS_DIR / "js-safari"
 INTEGRATION_DIR = TESTS_DIR / "integration"
+
+# The extension trees, gecko first: it is the source of truth for every shared file.
+TREES = ("gecko", "chromium", "safari")
 
 
 # --------------------------------------------------------------------------- registry / fs
@@ -39,8 +43,8 @@ def tree_root() -> Path:
     """Base dir the extension trees are resolved under.
 
     Normally the repo ROOT. `BROWSERPLUG_PARITY_TREE_ROOT` overrides it so the validator
-    can be pointed at COPIES of the two trees — used by the bite-drill to prove
-    invariants A/C actually fail on a deliberately-broken copy without touching the
+    can be pointed at COPIES of the three trees — used by the bite-drill to prove
+    the invariants actually fail on a deliberately-broken copy without touching the
     real trees. Unset in every normal run.
     """
     override = os.environ.get("BROWSERPLUG_PARITY_TREE_ROOT")
@@ -59,6 +63,17 @@ def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     h.update(path.read_bytes())
     return h.hexdigest()
+
+
+def tree_dirs(registry: dict) -> dict[str, Path]:
+    """{tree name: directory} for every tree in [trees], gecko first."""
+    return {name: tree_dir(registry, name) for name in TREES}
+
+
+def chromium_safari_files(registry: dict, mode: str | None = None) -> dict[str, dict]:
+    """{relpath: row} of [chromium_safari], optionally only rows of one mode."""
+    rows = registry.get("chromium_safari", {})
+    return {rel: row for rel, row in rows.items() if mode is None or row.get("mode") == mode}
 
 
 def list_tree_files(tree_root: Path) -> set[str]:
@@ -247,20 +262,21 @@ def module_uses_swe(module_src: str) -> bool:
 
 
 _MODULE_MARKER_RE = re.compile(
-    r"pytestmark\s*=\s*pytest\.mark\.(firefox_only|chromium_only)\("
+    r"pytestmark\s*=\s*pytest\.mark\.(firefox_only|chromium_only|safari_only)\("
 )
-# Any firefox_only/chromium_only marker call, module-level or per-method, with its args.
+# Any engine-only marker call, module-level or per-method, with its args.
 _ANY_MARKER_RE = re.compile(
-    r"pytest\.mark\.(firefox_only|chromium_only)\(\s*([^)]*)", re.S
+    r"pytest\.mark\.(firefox_only|chromium_only|safari_only)\(\s*([^)]*)", re.S
 )
+_MARKER_ENGINE = {"firefox_only": "firefox", "chromium_only": "chromium", "safari_only": "safari"}
 
 
 def module_level_engine_marker(module_src: str):
-    """Return 'firefox' / 'chromium' if the module carries a module-level engine marker."""
+    """Return 'firefox' / 'chromium' / 'safari' if the module carries a module-level engine marker."""
     m = _MODULE_MARKER_RE.search(module_src)
     if not m:
         return None
-    return "firefox" if m.group(1) == "firefox_only" else "chromium"
+    return _MARKER_ENGINE[m.group(1)]
 
 
 def engine_marker_calls(module_src: str) -> list[tuple[str, bool]]:
@@ -276,7 +292,8 @@ def engine_marker_calls(module_src: str) -> list[tuple[str, bool]]:
 # A test that BUILDS its own browser is pinned to that engine even though it carries no
 # firefox_only/chromium_only marker — the marker path is what conftest deselects on, so this
 # family is invisible to both pytest's deselect count AND the module-level check below it.
-_MANAGER_ENGINE = {"FirefoxTestManager": "firefox", "ChromiumTestManager": "chromium"}
+_MANAGER_ENGINE = {"FirefoxTestManager": "firefox", "ChromiumTestManager": "chromium",
+                   "SafariTestManager": "safari"}
 
 _SWE = "server_with_extension"
 
@@ -371,6 +388,21 @@ def slice_block(src: str, start: str, end: str) -> str:
     if b < 0:
         return ""
     return src[a:b]
+
+
+def apply_substitutions(lines: list[str], substitutions: list[list[str]]) -> list[str]:
+    """`lines` with each [old, new] pair applied as a plain substring replacement.
+
+    Used by invariant I to compare a block of one tree against another's after the one
+    documented difference between them. Plain text, never a regex: a substitution that
+    could match more than its author meant would let two different blocks compare equal.
+    """
+    out = []
+    for line in lines:
+        for old, new in substitutions:
+            line = line.replace(old, new)
+        out.append(line)
+    return out
 
 
 def code_lines(block: str) -> list[str]:

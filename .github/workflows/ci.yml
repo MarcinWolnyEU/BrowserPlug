@@ -47,7 +47,7 @@ jobs:
           package-manager-cache: false
       - name: Ruff static gate
         run: uv run --locked --script tests/run.py --ruff check server launcher shared-py tests scripts
-      - name: Shared extension files are byte-identical in both trees
+      - name: Shared extension files are byte-identical in all three trees
         run: uv run --script tests/parity/sync_common.py --check
       - name: Parity invariants
         run: uv run --locked --script tests/run.py parity/ -q

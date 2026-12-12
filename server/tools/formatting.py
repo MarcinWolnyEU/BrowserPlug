@@ -125,7 +125,7 @@ def unpainted_text(tab_id: Optional[int] = None) -> str:
     """
     tab = tab_id if tab_id is not None else "<this tab's id>"
     return ("Page is not laid out (document measures 0x0): its window is in the background, "
-            "where Firefox defers layout. Results read from the DOM still hold: text, snapshot "
+            "where the browser defers layout. Results read from the DOM still hold: text, snapshot "
             "elements, page_act steps and page_eval; element sizes, visibility checks and "
             "screenshots may not. Stay in this background tab. Last resort, only if a step "
             f'fails because an element has no size: tabs(action="activate", tab_id={tab}) '

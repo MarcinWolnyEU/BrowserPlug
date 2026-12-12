@@ -10,6 +10,6 @@ uv run --locked --script tests/run.py --ruff check server launcher shared-py tes
 npm run test:js
 ```
 
-Edit `extension-gecko/` first, then run `uv run --script tests/parity/sync_common.py` to copy shared files to `extension-chromium/`. Don't bump versions unless asked.
+Edit `extension-gecko/` first, then run `uv run --script tests/parity/sync_common.py` to copy shared files to `extension-chromium/` and `extension-safari/`. Don't bump versions unless asked.
 
 User guides are in `docs/`.

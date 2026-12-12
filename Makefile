@@ -18,7 +18,7 @@ endif
 UV ?= uv
 RUN_TESTS = $(UV) run --locked --script tests/run.py
 
-.PHONY: all help setup install dev build build-extension package source-zip run-server start stop restart status test run-tests test-unit test-integration test-parity test-js quick-test sync-common icons check lint clean clean-all ci
+.PHONY: all help setup install dev build build-extension build-safari package source-zip run-server start stop restart status test run-tests test-unit test-integration test-parity test-js quick-test sync-common icons check lint clean clean-all ci
 
 # Default target
 all: setup build test
@@ -31,7 +31,8 @@ help:
 	@echo "  install        - Build the server environment only"
 	@echo ""
 	@echo "Building:"
-	@echo "  build          - Build the extension packages (XPI for Firefox + ZIP for Chromium)"
+	@echo "  build          - Build the extension packages (XPI for Firefox, ZIPs for Chromium and Safari)"
+	@echo "  build-safari   - macOS only: wrap extension-safari/ in an ad-hoc signed app (scripts/build_safari.py)"
 	@echo "  package        - build, plus the server zip (build_server_zip.py)"
 	@echo ""
 	@echo "Development:"
@@ -42,8 +43,8 @@ help:
 	@echo "  restart        - Restart the shared server (server/control.py restart)"
 	@echo "  status         - Print the shared server's /health report"
 	@echo "  source-zip     - Build the source archive AMO requires beside a Firefox submission"
-	@echo "  sync-common    - Copy parity [shared] files gecko -> chromium (fixes invariant C drift)"
-	@echo "  icons          - Re-render the icon set and install it into both extension trees"
+	@echo "  sync-common    - Copy parity [shared] files gecko -> chromium and safari (fixes invariant C drift)"
+	@echo "  icons          - Re-render the icon set and install it into all three extension trees"
 	@echo "  check          - Run all quality checks (lint + test)"
 	@echo "  lint           - Run ruff on the Python source, tests and root scripts"
 	@echo ""
@@ -51,7 +52,7 @@ help:
 	@echo "  test           - Run all tests (Python + JS)"
 	@echo "  test-unit      - Run Python unit tests only"
 	@echo "  test-integration - Run integration tests only"
-	@echo "  test-parity    - Run the gecko<->chromium parity validator (no browser)"
+	@echo "  test-parity    - Run the gecko/chromium/safari parity validator (no browser)"
 	@echo "  test-js        - Run JS (jsdom) unit tests for automation.js"
 	@echo "  run-tests      - Run the Python unit, parity and integration tests (integration takes about 37 minutes)"
 	@echo ""
@@ -81,12 +82,18 @@ dev: setup
 build: build-extension
 	@echo "✅ Build complete!"
 
-# One builder for both browsers: build_xpi.py (stdlib only, no zip), the same script the
-# README gives to Windows users.
+# One builder for all three trees: build_xpi.py (stdlib only, no zip), the same script the
+# README gives to Windows users. The Safari zip is the unpacked tree, not an installable app.
 build-extension:
 	@echo "Building the extension packages..."
 	$(UV) run --script build_xpi.py
 	@echo "✅ Extension build complete!"
+
+# macOS only (Xcode): converts extension-safari/ with Apple's converter and builds it ad hoc.
+# Extra arguments: make build-safari SAFARI_ARGS="--configuration Release"
+build-safari:
+	@echo "Building the Safari app (ad-hoc signed)..."
+	$(UV) run --script scripts/build_safari.py $(SAFARI_ARGS)
 
 package: build
 	@echo "Creating the server package..."
@@ -104,6 +111,7 @@ package: build
 	@echo "📦 Packages created:"
 	@echo "  - dist/firefox/browserplug@marcinwolny.net.xpi    (Firefox MV2)"
 	@echo "  - dist/chrome/browserplug-chromium.zip        (Chromium MV3)"
+	@echo "  - dist/safari/browserplug-safari.zip          (Safari MV2, unpacked tree)"
 	@echo "  - dist/packages/browserplug-server.zip"
 
 # Development and Running
@@ -126,9 +134,9 @@ test-integration: build
 	@echo "Running integration tests..."
 	FIREFOX_PATH="$(FIREFOX_PATH)" $(RUN_TESTS) integration/
 
-# Gecko<->Chromium parity validator (ArchUnit-style, stdlib only, no browser)
+# Gecko/Chromium/Safari parity validator (ArchUnit-style, stdlib only, no browser)
 test-parity:
-	@echo "Running gecko<->chromium parity validator..."
+	@echo "Running gecko/chromium/safari parity validator..."
 	$(RUN_TESTS) parity/
 
 # The source archive AMO asks for beside a Firefox submission, because the tree
@@ -138,13 +146,14 @@ source-zip:
 	$(UV) run --script build_source_zip.py
 
 # Re-sync the parity [shared] files from extension-gecko/ (source of truth) to
-# extension-chromium/, the one-command fix when invariant C reports drift.
+# extension-chromium/ and extension-safari/ (and content-main.js chromium -> safari), the
+# one-command fix when invariant C reports drift.
 sync-common:
-	@echo "Syncing parity [shared] files gecko -> chromium..."
+	@echo "Syncing parity [shared] files gecko -> chromium and safari..."
 	$(UV) run --script tests/parity/sync_common.py
 
 # Re-render assets/icons/ from its four masters and install the shipped subset into
-# both extension trees. Needs Pillow, which render.py's PEP 723 block declares; the
+# all three extension trees. Needs Pillow, which render.py's PEP 723 block declares; the
 # `render.py --check` the unit suite runs does not.
 icons:
 	@echo "Rendering and installing the icon set..."
@@ -152,7 +161,7 @@ icons:
 
 # JavaScript unit tests for the extension's automation toolkit (jsdom, no Firefox)
 test-js:
-	@echo "Running JavaScript (jsdom) unit tests..."
+	@echo "Running JavaScript (jsdom) unit tests (gecko, chromium and safari trees)..."
 	@command -v node >/dev/null 2>&1 || { echo "⚠️  node not found — skipping JS tests"; exit 0; }
 	@[ -d node_modules ] || npm install
 	npm run test:js
@@ -175,7 +184,7 @@ lint:
 # dist/profile-cache stay.
 clean:
 	@echo "Cleaning build artifacts..."
-	@rm -rf dist/firefox dist/chrome dist/packages dist/server-package dist/extension-gecko dist/extension-chromium
+	@rm -rf dist/firefox dist/chrome dist/safari dist/safari-app dist/packages dist/server-package dist/extension-gecko dist/extension-chromium
 	@rm -rf tests/htmlcov/
 	@rm -rf tests/.coverage
 	@rm -rf /tmp/browserplug-test-profile

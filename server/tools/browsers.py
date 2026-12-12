@@ -18,6 +18,8 @@ from server.tools.browser_calls import BrowserCalls
 
 from server.tools.call_order import calls_ahead_of_switch
 
+from server.browsers import webkit_identity
+
 
 def hms(dt) -> str:
     return dt.strftime("%H:%M:%S") if dt else "?"
@@ -34,13 +36,15 @@ def browser_line(b, active=None, default=None, with_activity: bool = False) -> s
     # name it, give its version when it publishes one, and label the base for what it
     # is:  Zen Browser 1.21.6b (Firefox 152.0.5).
     # For a BLINK browser `version` IS its own version; there is no "built-on-Firefox"
-    # base to name, so it renders as plain "{edition} {ver}".
-    _default = "Chromium" if engine == "blink" else "Firefox"
+    # base to name, so it renders as plain "{edition} {ver}". So does Safari's.
+    webkit = webkit_identity.is_webkit_engine(engine)
+    _default = (webkit_identity.FAMILY if webkit
+                else "Chromium" if engine == "blink" else "Firefox")
     edition = getattr(b, "edition", None) or b.friendly or _default
     family = getattr(b, "family", None) or _default
     ver = info.get("version")
     fork_ver = getattr(b, "fork_version", None)
-    if engine == "blink":
+    if engine == "blink" or webkit:
         bits = [f"{edition} {ver}" if ver else edition]
     elif not ver:
         bits = [f"{edition} {fork_ver}" if fork_ver else edition]
@@ -56,6 +60,10 @@ def browser_line(b, active=None, default=None, with_activity: bool = False) -> s
         bits.append(f"connected {hms(b.connected_at)}")
         bits.append(f"last used {hms(b.last_activity)}" if b.last_action
                     else "not used yet")
+        # Safari only, and only here: the description must not change with it.
+        access = webkit_identity.site_access_of(b)
+        if access not in (None, "all"):
+            bits.append(f"site access {access}")
     marks = []
     if active is not None and b is active:
         marks.append("YOUR active browser")

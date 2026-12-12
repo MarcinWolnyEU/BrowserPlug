@@ -32,6 +32,19 @@ const isChromium = !globalThis.browser || (() => {
   }
 })();
 
+// Safari (macOS). It is neither of the two above: it defines a `browser` global and its
+// manifest has a background page, so the probes above would call it Firefox, and the
+// about:addons and proxy help below would then send the user to pages Safari does not have.
+// The extension's own origin is the reliable signal: runtime.getURL('') starts with
+// "safari-web-extension:" (measured on Safari 27). A mock without getURL reads as not Safari.
+const isSafari = (() => {
+  try {
+    return /^safari-web-extension:/i.test(String(browser.runtime.getURL('')));
+  } catch (e) {
+    return false;
+  }
+})();
+
 document.addEventListener('DOMContentLoaded', async () => {
   const serverInfo = document.getElementById('serverInfo');
 
@@ -539,19 +552,31 @@ async function renderConnection(state) {
   try {
     const ba = browser.browserAction;
     const [bc, tt, bt] = await Promise.all([
-      ba.getBadgeBackgroundColor({}), ba.getTitle({}),
+      // Safari answers [255, 0, 0, 255] whatever colour was set (measured on 27.0.1), so there
+      // the colour carries nothing and is not read.
+      isSafari ? null : ba.getBadgeBackgroundColor({}), ba.getTitle({}),
       // Empty in every phase but one, so a browser without the getter reads as empty
       // rather than losing the colour and the title with it.
       Promise.resolve().then(() => ba.getBadgeText({})).catch(() => '')
     ]);
     title = tt || 'BrowserPlug';
-    const col = badgeColor(bc);
-    // "!" is a healthy connection to a server older than this extension. Its badge is
-    // orange, so the colour test below would call it "not connected".
-    serverOutdated = bt === '!';
-    isConnected = serverOutdated || (col.g > col.r && col.g > col.b); // green == connected in our palette
+    if (!isSafari) {
+      const col = badgeColor(bc);
+      // "!" is a healthy connection to a server older than this extension. Its badge is
+      // orange, so the colour test below would call it "not connected".
+      serverOutdated = bt === '!';
+      isConnected = serverOutdated || (col.g > col.r && col.g > col.b); // green == connected in our palette
+    }
   } catch (e) {
     // Action state unreadable; keep neutral placeholders (never a false "Disconnected").
+  }
+  // On Safari the state is not read back from the badge at all: the background's status message
+  // says the same thing the green badge does (a live socket to a server that answers health
+  // probes; the orange "!" is that plus an older server). Before the first message there is no
+  // status, and the line stays neutral instead of painting a false "Disconnected".
+  if (isSafari) {
+    isConnected = state.phase === 'connected' && state.serverHealthy === true;
+    serverOutdated = isConnected && state.serverOutdated === true;
   }
 
   // Descriptor = the tooltip text, minus the redundant app-name prefix.
@@ -598,8 +623,12 @@ async function renderConnection(state) {
       ? 'Connected' + (scriptsBlocked ? ' but scripts are blocked' : '')
         + (noEncryption ? ', no encryption \u{1F513}' : '')
       : desc;
+  // Safari reads no badge, so before the background's first status message (the first paint, or a
+  // message that did not arrive) there is no evidence of ANY phase. That is amber, the colour of
+  // "working on it", never the red of a failure the popup has not been told about.
+  const noStatusYet = isSafari && !state.phase;
   const tone = isConnected ? (scriptsBlocked ? 'warn' : 'ok')
-    : (!tokenRejected && (trying || phase === 'connected') ? 'warn' : 'bad');
+    : (!tokenRejected && (trying || phase === 'connected' || noStatusYet) ? 'warn' : 'bad');
   status.className = 'status ' + tone;
   const strip = document.getElementById('statusStrip');
   if (strip) strip.className = 'pp-status ' + tone;
@@ -651,6 +680,7 @@ async function renderConnection(state) {
   }
 
   renderVersionNotice(serverOutdated);
+  renderSiteAccess(state.siteAccess);
 
   // The Stop/Reconnect button is the only phase-dependent control. "Stop" is offered
   // only while actively trying (connecting/waiting); everything else offers
@@ -666,6 +696,30 @@ async function renderConnection(state) {
       e.preventDefault();
       browser.runtime.sendMessage({ action: action.dataset.action }, () => setTimeout(refreshStatus, 200));
     });
+  }
+}
+
+// Safari grants an extension nothing at install: until the user picks "Always Allow on Every
+// Website", a call that touches a tab of an ungranted site stalls behind Safari's own
+// permission prompt. The background reports siteAccess ('all' | 'partial' | 'none'); while it
+// is not 'all' a notice under the status line and a card on the Permissions tab say what to
+// do. Elsewhere the elements stay hidden: only Safari ever reports a siteAccess.
+function renderSiteAccess(access) {
+  const notice = document.getElementById('siteAccessNotice');
+  const card = document.getElementById('siteAccessCard');
+  if (!isSafari || (!notice && !card)) return;
+  const missing = access === 'none' || access === 'partial';
+  if (notice) notice.hidden = !missing;
+  if (card) {
+    card.hidden = !missing;
+    setPermissionState(document.getElementById('siteAccessIndicator'),
+      missing ? 'denied' : 'granted', access === 'partial' ? 'Some sites' : (missing ? 'Off' : 'On'));
+    const text = document.getElementById('siteAccessText');
+    if (text) {
+      text.textContent = access === 'partial'
+        ? 'BrowserPlug is allowed on some websites, not on every one.'
+        : "BrowserPlug isn't allowed on websites yet.";
+    }
   }
 }
 
@@ -1149,6 +1203,19 @@ async function checkFileAccess() {
     return;
   }
 
+  // Safari gives web extensions no access to file:// pages at all (isAllowedFileSchemeAccess()
+  // is false), so there is nothing to switch on, nothing to open by hand and no Firefox or
+  // Chrome page to point at.
+  if (isSafari) {
+    setPermissionState(dot, 'denied', 'Unavailable');
+    text.textContent = "BrowserPlug can't read local files: Safari does not let extensions into file:// pages.";
+    ['fileAccessDesktopHow', 'fileAccessRisk', 'fileAccessEnableHelp', 'fileAccessChromiumHelp'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = true;
+    });
+    return;
+  }
+
   let browserMajor = null;
   try {
     if (browser.runtime.getBrowserInfo) {
@@ -1201,6 +1268,14 @@ async function checkProxyAccess() {
   const dot = document.getElementById('proxyAccessIndicator');
   const text = document.getElementById('proxyAccessText');
   if (!dot || !text) return;
+
+  // Safari has no proxy API of any kind, so the card has nothing to configure: it is hidden
+  // rather than left offering a permission that cannot be granted.
+  if (isSafari) {
+    const card = dot.closest ? dot.closest('.card') : null;
+    if (card) card.hidden = true;
+    return;
+  }
 
   let granted = null;
   try {
@@ -1333,6 +1408,10 @@ function setPermissionState(pill, tone, word) {
 // Applies to every about:addons link in the popup (file-access + proxy blocks).
 async function updateAddonsLinks() {
   let canSwitch = false;
+  // Safari has no about:addons, so the link is never live there, and tabs.query on a Safari tab
+  // of a website the extension is not allowed on raises Safari's per-site prompt: on a fresh
+  // install this ran every time the popup opened.
+  if (isSafari) return setAddonsLinksInert();
   try {
     const allTabs = await browser.tabs.query({});
     const hasAddonsTab = allTabs.some(t => t.url && t.url.startsWith('about:addons'));
@@ -1342,11 +1421,15 @@ async function updateAddonsLinks() {
   } catch (e) {
     console.error('Could not check about:addons tabs:', e);
   }
+  setAddonsLinksInert(!canSwitch);
+}
+
+function setAddonsLinksInert(inert = true) {
   for (const id of ['openAddons', 'openAddonsProxy']) {
     const link = document.getElementById(id);
     if (!link) continue;
-    link.classList.toggle('as-text', !canSwitch);
-    if (canSwitch) link.setAttribute('href', '#');
+    link.classList.toggle('as-text', inert);
+    if (!inert) link.setAttribute('href', '#');
     else link.removeAttribute('href');
   }
 }
@@ -1354,6 +1437,7 @@ async function updateAddonsLinks() {
 // Click handler for the live about:addons link: switch to the existing tab.
 async function openAddonsManager(evt) {
   if (evt) evt.preventDefault();
+  if (isSafari) return;   // no about:addons; and tabs.query would raise a per-site prompt
   const link = (evt && evt.currentTarget) || document.getElementById('openAddons');
   if (link && link.classList.contains('as-text')) return; // inert: plain text, nothing to do
   try {

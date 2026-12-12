@@ -6,7 +6,7 @@
   "scripts": {
     "start": "uv run --locked --script server/server.py",
     "test": "npm run test:js",
-    "test:js": "node --test \"tests/js/*.test.mjs\" \"tests/js-chromium/*.test.mjs\" \"tests/js/fuzz/*.fuzz.test.js\"",
+    "test:js": "node --test \"tests/js/*.test.mjs\" \"tests/js-chromium/*.test.mjs\" \"tests/js-safari/*.test.mjs\" \"tests/js/fuzz/*.fuzz.test.js\"",
     "build": "uv run --script build_xpi.py",
     "build:extensions": "npm run build",
     "build-for-amo": "npm run build && uv run --script build_source_zip.py",

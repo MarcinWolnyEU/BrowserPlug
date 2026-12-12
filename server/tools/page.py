@@ -465,7 +465,9 @@ def make_page_act_tool(calls: BrowserCalls) -> Callable[..., Any]:
             return refusal
         err = calls.error_of(response)
         if err:
-            if "timed out" in err.lower():
+            # tabs.list touches every tab: after a Safari site-access answer that is a second
+            # prompt, and the text above says nothing was retried.
+            if "timed out" in err.lower() and not calls.site_access_code(response):
                 err += await calls.tab_state_after_timeout(tab_id)
             return fail(f"Error executing steps: {err}{frame_id_hint(err, tab_id, frame_id)}")
         mirrored = response["data"].get("mirrored")
@@ -510,7 +512,8 @@ def make_page_act_tool(calls: BrowserCalls) -> Callable[..., Any]:
     return page_act
 
 
-def eval_result_note(rdata: Dict[str, Any], code: str, world: str, result: Any) -> str:
+def eval_result_note(rdata: Dict[str, Any], code: str, world: str, result: Any,
+                     engine: Optional[str] = None) -> str:
     """The NOTE lines appended to a page_eval result (replaced document, blind spots)."""
     # An eval fired mid-navigation runs against an early or TRANSIENT
     # document (Firefox swaps in an empty placeholder while a reload is
@@ -532,7 +535,7 @@ def eval_result_note(rdata: Dict[str, Any], code: str, world: str, result: Any) 
                 "re-run after the page settles for the final state.")
     # An empty isolated-world read of a page-JS expando/framework
     # internal is INVISIBLE-from-this-world, not absent; flag it distinctly.
-    blindspot = isolated_world_blindspot_note(code, world, result)
+    blindspot = isolated_world_blindspot_note(code, world, result, engine)
     if blindspot:
         note += "\n" + blindspot
     # A document.cookie read silently omits HttpOnly cookies; i.e. the
@@ -588,7 +591,7 @@ def make_page_eval_tool(calls: BrowserCalls) -> Callable[..., Any]:
         rdata = response["data"]
         result = rdata.get("result")
         url = rdata.get("url", "unknown URL")
-        note = eval_result_note(rdata, code, world, result)
+        note = eval_result_note(rdata, code, world, result, calls.target_engine())
         note += harness_note(calls, tab_id, frame_id, "page_eval")
         if result is None:
             return f"Script executed ({url}); no return value{note}"
@@ -666,7 +669,8 @@ async def capture_failure_cause(calls: BrowserCalls, tab_id: Optional[int], err:
 
     Firefox answers a capture of a page with no layout with a bare "An unexpected error
     occurred" (DeepSeek, three times in a row, eval of 2026-10-08), while the description
-    promises background captures. Probed only on this failed branch."""
+    promises background captures. Probed only on this failed branch, and never after a Safari
+    site-access answer (the caller checks): the probe touches the same ungranted tab."""
     if any(marker in err for marker in _EXPLAINED_CAPTURE_ERRORS):
         return ""
     try:
@@ -741,7 +745,8 @@ def make_page_screenshot_tool(calls: BrowserCalls) -> Callable[..., Any]:
                 return await screenshot_viewports(
                     calls, tab_id=tab_id, viewports=None, full_page=full_page,
                     image_format=format, quality=quality, settle_ms=settle_ms)
-            cause = await capture_failure_cause(calls, tab_id, err)
+            cause = ("" if calls.site_access_code(response)
+                     else await capture_failure_cause(calls, tab_id, err))
             return fail(f"Error capturing screenshot: {err}{cause}")
 
         rdata = response["data"]

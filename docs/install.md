@@ -15,7 +15,7 @@ repository; the extension comes from your browser's store.
 - Optional: [uv](https://docs.astral.sh/uv/getting-started/installation/), in place of the venv.
 - Firefox 140 or later, or Chrome, Edge, Brave or Naver Whale 138 or later. Zen and
   LibreWolf run the Firefox extension; [browsers.md](browsers.md#supported-versions) has the
-  versions.
+  versions. Safari on macOS is experimental and is built from source ([Safari](#safari)).
 
 ## The server's Python
 
@@ -107,6 +107,52 @@ install it from the same page.
 it on. Without it every other tool works and `page_eval` returns
 `EVAL_UNAVAILABLE`. The popup then reads "Connected but scripts are blocked"; click "scripts
 are blocked" to reach the switch.
+
+## Safari
+
+Safari support is experimental. There is no store listing and no signed build: you build the
+extension on your Mac from this checkout, and Safari loads it as an unsigned extension. No
+Apple Developer account is needed. It works on macOS only.
+
+You need a Mac with Xcode installed (the full app, not only the command line tools) and uv. From
+the checkout:
+
+```bash
+uv run --script scripts/build_safari.py
+```
+
+The script converts `extension-safari/` into a small app with Apple's converter and builds it
+with an ad-hoc signature. It prints where the app is (`dist/safari-app` by default). Open that
+app once so macOS registers the extension. Then, in Safari:
+
+1. Settings ▸ Advanced: turn on "Show features for web developers".
+2. Settings ▸ Developer: turn on "Allow unsigned extensions". Safari switches this off every
+   time it quits, so turn it on again after each restart of Safari, or the extension disappears
+   from the list.
+3. Settings ▸ Extensions: tick BrowserPlug.
+4. With BrowserPlug selected there, choose "Always Allow on Every Website…" and confirm.
+
+Step 4 matters. Without it Safari asks for permission one website at a time, and while a
+question is open Safari holds page loads for every site. A tool call that touches a tab of a
+website Safari has not allowed waits for your answer, and BrowserPlug gives up after a few
+seconds with `SITE_ACCESS_PENDING`. The prompt appears as a badge on the toolbar button, and the popup shows a notice until the
+grant is in place. Dismissing a prompt with Escape counts as Deny for that website. The first
+connect to the server can also raise a prompt for `127.0.0.1`; answer "Always Allow".
+
+If you deny a single website, that choice stays in force even after "Always Allow on Every
+Website", and tools on that site fail with `SITE_ACCESS_DENIED`. Switch the website back to
+Allow in Settings ▸ Websites ▸ Extensions.
+
+What does not work on Safari:
+
+- Proxy routing. Safari has no proxy API, so a `proxy` argument to a Safari tab is refused
+  ([proxy-and-tor.md](proxy-and-tor.md)).
+- `file://` pages. Safari does not let the extension read or open them.
+- Private windows, unless you allow BrowserPlug in private browsing in its Extensions settings.
+  Without that, a request for a private window is refused and no window opens.
+- `page_eval` in the page's own world (`world="main"`) on a website with a strict Content
+  Security Policy. It returns `EVAL_UNAVAILABLE`; the default isolated world still works.
+- Response bodies in `requests`, except for `fetch` and XHR.
 
 ## Verifying a download
 
@@ -325,6 +371,8 @@ ports out of these scripts ([server.md](server.md#ports) says why).
 | On macOS a client reports `uv: command not found`, or exits at once | The client was started from the Dock and has no Homebrew on its `PATH`. Register uv by absolute path ([On macOS](#on-macos)). |
 | Firefox does not keep the extension after a restart | It was loaded as a temporary add-on or from an unsigned XPI. Install it from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/browserplug/). |
 | `page_eval` returns `EVAL_UNAVAILABLE` on Chrome, Edge or Brave | Turn on "Allow user scripts" on the extension's Details page. |
+| Safari: BrowserPlug is gone from Settings ▸ Extensions after a restart | "Allow unsigned extensions" switches off whenever Safari quits. Turn it on again in Settings ▸ Developer ([Safari](#safari)). |
+| Safari: a tool fails with `SITE_ACCESS_PENDING` or `SITE_ACCESS_DENIED` | Choose "Always Allow on Every Website…" for BrowserPlug in Settings ▸ Extensions and answer any open permission prompt. For a denied website, switch it back to Allow in Settings ▸ Websites ▸ Extensions. |
 | A `proxy` argument is refused | Proxy routing is off until you allow it ([proxy-and-tor.md](proxy-and-tor.md#turning-it-on)). |
 | Tools act on the wrong browser | Several browsers are connected. `browsers(action="list")` shows them and `browsers(action="use", target=<n>)` switches. Tab ids and snapshot refs do not carry over: run `tabs` or `page_snapshot` again. |
 | The server exits with `Another healthy BrowserPlug server already holds the instance lock` | A server is already running; use it. `python server/control.py restart` replaces it. |

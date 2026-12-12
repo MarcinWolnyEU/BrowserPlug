@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, Optional
 from server.ws import connection_log
 from server.ws.identity_claim import claim_verdict
 from server.browsers.client_state import MAX_DEPARTED, ExpiringMap
+from server.browsers import webkit_identity
 from server.browsers.routing_notice import DepartedBrowser
 from server.ws.ws_auth import WS_CLOSE_NORMAL, peer_of
 
@@ -230,6 +231,8 @@ class BrowserRegistry:
         # means "same install", not "same profile"; matching would merge two profiles and
         # have them evict each other in a reconnect loop. Their hello's instance_id alone
         # decides. An unresolved engine keeps the pid match (the pre-existing behavior).
+        # Safari never gets here with a pid: its socket's owner is the WebKit networking
+        # service shared by every profile (webkit_identity), and the probe drops it.
         if pid and ident.get("engine") in (None, "gecko"):
             for b in self.by_slot():
                 if b.browser_pid == pid:
@@ -291,6 +294,7 @@ class BrowserRegistry:
         browser.file_access = None
         browser.proxy_access = None
         browser.api_support = None
+        browser.site_access = None
         if old is not None and getattr(old, "close_code", None) is None:
             logger.info(f"Closing the previous socket of {browser.describe()}")
             self._close_socket(old)
@@ -424,6 +428,8 @@ class BrowserRegistry:
           apiSupport {documentId: bool, ...}: optional platform APIs the extension
             PROBED for. Absent on a build older than the probe, which must not be read
             as "the API is missing"; absent means unknown.
+          siteAccess "all" | "partial" | "none": Safari only, how much of the web the user
+            let the extension touch (webkit_identity.site_access_line).
           platform {os, arch}, browserInfo {name, vendor, version, buildID}: display
             only, and only as reliable as the browser's own report; a fork says "Firefox" here. It
             is all we get about a REMOTE browser, which has no process to probe.
@@ -477,11 +483,28 @@ class BrowserRegistry:
             browser.browser_info = browser_info
             # A REMOTE browser has no process to probe, so the hello's self-declared
             # engine is the only authoritative signal we get. A Chromium port sends
-            # engine:"blink"; Firefox sends no engine (stays whatever the probe found,
-            # or None). Never overwrite a probe-derived engine with a missing one.
+            # engine:"blink", Safari engine:"webkit"; Firefox sends no engine (stays
+            # whatever the probe found, or None). Never overwrite a probe-derived engine
+            # with a missing one.
             eng = browser_info.get('engine')
             if isinstance(eng, str) and eng.strip():
-                browser.engine = eng.strip().lower()
+                if (webkit_identity.is_webkit_engine(eng) and browser.brand
+                        and not webkit_identity.is_webkit_engine(browser.engine)):
+                    # The process probe named this browser (a Firefox, a Chrome) and the
+                    # hello claims to be Safari. The process wins: Safari's own socket
+                    # owner is never branded, so this can only be a mislabelled peer.
+                    logger.warning(f"{browser.describe()} claims engine webkit but its "
+                                   f"process is {browser.brand}; keeping the process's answer")
+                else:
+                    browser.engine = eng.strip().lower()
+
+        if 'siteAccess' in hello:
+            # Safari's grant of website access ("all"/"partial"/"none"); junk reads as
+            # unknown. Kept for a Safari record only: no other engine has such a grant, and
+            # a value from one would put Safari's advice in front of a Firefox agent.
+            browser.site_access = (
+                webkit_identity.clean_site_access(hello.get('siteAccess'))
+                if webkit_identity.is_webkit_engine(browser.engine) else None)
 
         # How long the hello took to arrive, measured once per socket. The extension
         # re-sends its hello every ~30s for the life of the connection; measuring there

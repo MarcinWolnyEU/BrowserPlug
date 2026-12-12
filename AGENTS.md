@@ -6,10 +6,11 @@ to that extension. Driving the real session, cookies and all, is the point. Prot
 every change, and never let a test profile or a browser you started reach the user's live
 server.
 
-Two extension trees share one wire contract: `extension-gecko/` (Firefox and forks such as
-Zen and LibreWolf; Manifest V2, persistent background page) and `extension-chromium/`
-(Chrome, Edge, Brave; Manifest V3, service worker). The server keys browsers by
-`instance_id` and reads `engine` (`"gecko"` or `"blink"`) where behaviour differs.
+Three extension trees share one wire contract: `extension-gecko/` (Firefox and forks such as
+Zen and LibreWolf; Manifest V2, persistent background page), `extension-chromium/`
+(Chrome, Edge, Brave; Manifest V3, service worker) and `extension-safari/` (Safari on macOS;
+Manifest V2, persistent background page, experimental). The server keys browsers by
+`instance_id` and reads `engine` (`"gecko"`, `"blink"` or `"webkit"`) where behaviour differs.
 
 ## Where knowledge lives
 
@@ -47,6 +48,7 @@ The dev docs (a bare `name.md` in this file means `.tmp/dev-docs/name.md`):
 | `tool-economy.md` | description token budget: measuring, the Qwen 3.5 9B floor, where a fix goes, the tool eval harness, validation texts |
 | `gecko-platform.md` | Firefox (MV2): injection, capture, body capture, net errors, focus, `file://` |
 | `chromium-port.md` | Chromium (MV3) mechanics, test harness |
+| `safari-port.md` | Safari (MV2) decisions, mechanism map, site access, build, tests and the manual smoke |
 | `firefox-android.md` | what Firefox for Android lacks, how the extension copes |
 | `gecko-chromium-feature-parity.md` | parity ledger: matches, degradations, how each gap fails |
 | `parity-enforcement.md` | `tests/parity`: ten invariants, shared files, twin tests, adding an action |
@@ -99,10 +101,10 @@ These are the user's standing instructions.
   model. `tests/unit/test_ws_token.py` scans the tree for token-shaped literals; a name the
   code spells as an identifier is exempt, so a new constant or variable name passes once the
   code defines it (a hyphenated name goes in `_HYPHENATED_NAMES`).
-- **Never change the version number on your own.** The four version carriers
-  (`shared-py/browserplug_shared/version.py`, both `manifest.json` files, `package.json`)
+- **Never change the version number on your own.** The five version carriers
+  (`shared-py/browserplug_shared/version.py`, the three `manifest.json` files, `package.json`)
   stay where they are until the user asks for a bump. That holds for a build you hand over,
-  a fix, a feature and a release step. When the user does ask, change all four together
+  a fix, a feature and a release step. When the user does ask, change all five together
   (parity invariant H fails if one drifts) and rebuild. Builds therefore share a number, so
   the version cannot tell you which build a browser runs: ask the user to reload the
   extension after a rebuild, and check behaviour, not the number.
@@ -133,6 +135,8 @@ Do not re-propose these; the user settled each one. Item codes (S10, T11, A6) ar
   censor toggle and custom patterns; header redaction is always on. The user decided this.
 - The usage panels (Kilo, pi, Copilot detectors) stay, behind their module boundary
   (`server/usage_panels/usage_panels.py`) and the popup's switch (A6).
+- Safari takes a Manifest V2 persistent page. The Manifest V3 forms were measured and rejected
+  (`safari-port.md`, section 1).
 - Tool text must work on `qwen/qwen3.5-9b`, the floor among supported models, even when
   that costs tokens in descriptions; Mistral Large 4 and DeepSeek 4.1 Flash add variety,
   Sonnet 5.5 is the ceiling. A fix goes in this order: validation error text showing a
@@ -216,8 +220,8 @@ MCP client ──stdio──▶ launcher/launcher.py (stdlib relay; launcher/std
   agent-facing description (`page.py` holds all five `page_*` tools); `mcp_tools.py` only
   registers them. BrowserPlug, not the SDK, owns schemas, argument validation and every
   error text; `tests/unit/golden/tools_list.json` pins them byte for byte.
-- A tool call becomes `area.verb` WebSocket requests, which both `background.js` files
-  handle through a browser API or the shared `automation.js` toolkit.
+- A tool call becomes `area.verb` WebSocket requests, which every `background.js`
+  handles through a browser API or the shared `automation.js` toolkit.
 - The `tools/list` payload (about 16 KB by default, 19 KB with every conditional part;
   descriptions alone are about 9 KB) is re-sent on every `tools/list`, hence the budget in
   "Decisions that stand". Cross-tool guidance goes
@@ -229,17 +233,17 @@ MCP client ──stdio──▶ launcher/launcher.py (stdlib relay; launcher/std
 ## Build and test
 
 ```bash
-# edited a SHARED extension file? sync gecko -> chromium first, or parity invariant C fails
+# edited a SHARED extension file? sync gecko -> chromium and safari first, or parity invariant C fails
 uv run --script tests/parity/sync_common.py
-# rebuild BOTH packages after ANY extension change (test profile cache keys on the XPI hash)
-uv run --script build_xpi.py      # -> dist/firefox/*.xpi and dist/chrome/*.zip
+# rebuild the packages after ANY extension change (test profile cache keys on the XPI hash)
+uv run --script build_xpi.py      # -> dist/firefox/*.xpi, dist/chrome/*.zip, dist/safari/*.zip
 
 uv run --locked --script tests/run.py -q                # unit + parity, ~9 min (~8 on a Mac)
 uv run --locked --script tests/run.py parity/ -q        # <1 s
 uv run --locked --script tests/run.py --ruff check server launcher shared-py tests scripts   # static gate, enforced by unit/test_static_analysis.py
 npm install --no-package-lock --ignore-scripts && npm run test:js   # ~15 s; re-install first, jsdom floats (see below)
 
-# INTEGRATION, both engines, ~12 min: 4 parallel workers, then the `timing` tests
+# INTEGRATION, Firefox and Chromium (Safari has none), ~12 min: 4 parallel workers, then the `timing` tests
 # serially (tests/run.py --help). Tell the user a finish TIME first.
 FIREFOX_PATH="C:/Program Files/Firefox Developer Edition/firefox.exe" \
   CHROME_PATH="<repo>/dist/chrome-for-testing/chrome-win64/chrome.exe" \
@@ -305,11 +309,13 @@ FIREFOX_PATH="/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox
 - On Chromium, code behind the "Allow user scripts" gate runs in no test. After editing it,
   re-grep for renamed identifiers: `node --check` accepts a call to an undefined function.
 
-## Two trees, one contract
+## Three trees, one contract
 
 - Shared files (`automation.js`, `popup/*`, `options.*`, `vendor/*`, `_locales/**` and a
-  few more; `[shared]` in `tests/parity/parity.toml`) are byte-identical in both trees.
-  Edit `extension-gecko/` first, then run `sync_common.py`. Never hand-edit the chromium copy.
+  few more; `[shared]` in `tests/parity/parity.toml`) are byte-identical in all three trees.
+  Edit `extension-gecko/` first, then run `sync_common.py`, which copies them to chromium and
+  safari. Never hand-edit a follower's copy. `content-main.js` exists only in chromium and
+  safari: edit chromium's, and `sync_common.py` copies it to safari.
 - Platform twins (`background.js`, `content.js`, `manifest.json`) are ported by hand with
   the same wire contract and error codes; only the mechanism adapts. A capability one engine
   lacks fails closed with a structured error, never a silent no-op.
@@ -317,6 +323,18 @@ FIREFOX_PATH="/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox
   anchors. Treat those strings as an API: renaming one breaks the slicer.
 - `tests/parity/` (ten invariants, no browser, under a second) names what you forgot.
   Adding an action end to end: checklist in `parity-enforcement.md`.
+- Safari (`extension-safari/`, engine `"webkit"`) is ported from gecko: a persistent Manifest
+  V2 page. The big behavioural difference is site access: until the user chooses "Always Allow
+  on Every Website" in Safari, a call on a tab hangs behind a permission prompt, so every tab
+  call runs behind `site-access.js` and fails with `SITE_ACCESS_PENDING` or
+  `SITE_ACCESS_DENIED`, which only the user can clear. Safari cannot be enabled or loaded
+  headlessly (a person ticks the extension, and the unsigned switch resets on every quit), so
+  it has no integration coverage: `tests/js-safari/` and parity are all that is automated, and
+  a real run is a manual smoke (`safari-port.md`, "Tests"). The server's Safari rules are in
+  `server/browsers/webkit_identity.py` (`multi-browser.md`, "The webkit engine").
+- Safari decodes the background scripts in the system's legacy encoding, not UTF-8. Any string
+  a user or agent can see in a script listed in `background.scripts` (shared files too) is ASCII
+  with `\u` escapes; `tests/js-safari/boot.test.mjs` fails otherwise (`safari-port.md`, section 0).
 
 ## Environment
 

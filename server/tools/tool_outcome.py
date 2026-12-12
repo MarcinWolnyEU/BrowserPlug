@@ -100,10 +100,12 @@ PAGE_ERROR             = "PAGE_ERROR"
 
 # Codes the EXTENSION already spells out in its own error text (the file-access
 # refusal, the proxy fail-closed pair, the chromium eval gate, the unpainted-window
-# capture). Passing the token straight through means an operator sees the exact word the
-# extension emitted rather than a server-side re-interpretation of it.
+# capture, and Safari's two site-access refusals). Passing the token straight through means
+# an operator sees the exact word the extension emitted rather than a server-side
+# re-interpretation of it.
 _EXT_CODES = ("FILE_ACCESS_DISABLED", "PROXY_PERMISSION_REQUIRED", "PROXY_UNSUPPORTED",
-              "EVAL_UNAVAILABLE", "WINDOW_NOT_PAINTED")
+              "EVAL_UNAVAILABLE", "WINDOW_NOT_PAINTED",
+              "SITE_ACCESS_PENDING", "SITE_ACCESS_DENIED")
 
 
 def arm() -> None:

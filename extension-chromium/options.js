@@ -1681,12 +1681,29 @@ async function applyPlatform() {
     } catch (e) {
         console.error('getPlatformInfo failed; assuming desktop:', e);
     }
+    // Safari's extension pages live at safari-web-extension://<id>/ (measured on Safari 27);
+    // nothing else says it, since it defines `browser` and has a background page like Firefox.
+    try {
+        if (/^safari-web-extension:/i.test(String(browser.runtime.getURL('')))) {
+            document.body.dataset.browser = 'safari';
+            // page_eval's isolated world reads closed roots by itself on Safari too
+            // (browser.dom.openOrClosedShadowRoot), not only in Firefox.
+            const note = document.getElementById('closedRootsEvalNote');
+            if (note) note.textContent = 'in Firefox and Safari that code can read closed roots itself';
+        }
+    } catch (e) { /* not Safari, or no getURL: leave the page as it is */ }
 }
 
 // applyPlatform() stamped this before anything else ran, so every later decision can
 // just read it instead of awaiting getPlatformInfo() again.
 function isAndroid() {
     return document.body.dataset.platform === 'android';
+}
+
+// Safari, stamped by applyPlatform() the same way. It has no sidebar and no detached window
+// to offer, so the picker shows only Popup and Separate tab there.
+function isSafariBrowser() {
+    return document.body.dataset.browser === 'safari';
 }
 
 // Open the extension's own interface from this page.
@@ -1728,6 +1745,9 @@ async function openExtensionOverlay() {
 function setSurfaceSelection(value) {
     const options = document.getElementById('uiSurfaceOptions');
     if (!options) return;
+    // uiSurface is a synced key: a value another browser stored (sidebar, detached) is one
+    // Safari cannot show, and the background reads it as the popup (effectiveUiSurface).
+    if (isSafariBrowser() && value !== 'tab') value = 'popup';
     options.querySelectorAll('.surface-card').forEach((card) => {
         const selected = card.dataset.surface === value;
         card.classList.toggle('selected', selected);

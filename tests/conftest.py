@@ -430,9 +430,12 @@ def pytest_collection_modifyitems(config, items):
             continue
         firefox_only = item.get_closest_marker('firefox_only')
         chromium_only = item.get_closest_marker('chromium_only')
+        safari_only = item.get_closest_marker('safari_only')
         if firefox_only and browser != 'firefox':
             deselected.append(item)
         elif chromium_only and browser != 'chromium':
+            deselected.append(item)
+        elif safari_only and browser != 'safari':
             deselected.append(item)
         else:
             selected.append(item)
