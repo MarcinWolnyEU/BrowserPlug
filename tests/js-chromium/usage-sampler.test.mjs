@@ -318,8 +318,8 @@ function loadBackgroundGlue({ stored, alarms, local, answer }) {
   assert.ok(start >= 0 && end > start,
     'the provider-usage-settings block was not found in background.js between its anchors');
 
-  const refreshCalls = { anthropic: [], openai: [], copilot: [], mistral: [] };
-  const sampled = { anthropic: [], openai: [], copilot: [], mistral: [] };
+  const refreshCalls = { anthropic: [], openai: [], copilot: [], mistral: [], gemini: [] };
+  const sampled = { anthropic: [], openai: [], copilot: [], mistral: [], gemini: [] };
   const store = (key) => ({
     setRefreshMinutes: (m) => refreshCalls[key].push(m),
     get: (force) => { sampled[key].push(force); return Promise.resolve(answer); },
@@ -343,10 +343,10 @@ function loadBackgroundGlue({ stored, alarms, local, answer }) {
   };
   // eslint-disable-next-line no-new-func
   const factory = new Function('browser', 'UsageSampler', 'claudeUsageStore', 'openaiUsageStore',
-    'copilotUsageStore', 'mistralUsageStore', 'console',
+    'copilotUsageStore', 'mistralUsageStore', 'geminiUsageStore', 'console',
     `${BG_SRC.slice(start, end)}\nreturn { usageSampler, applyUsageSettings };`);
   const out = factory(browser, loadModule(), store('anthropic'), store('openai'), store('copilot'),
-    store('mistral'), { warn() {}, error() {} });
+    store('mistral'), store('gemini'), { warn() {}, error() {} });
   return { ...out, refreshCalls, sampled, changeListeners, writes };
 }
 
@@ -392,6 +392,45 @@ test('background glue: Mistral ships Disabled, so a ticked box alone arms nothin
   assert.deepEqual(glue.refreshCalls.mistral.slice(-1), [5], 'the store TTL defaults to 5 minutes');
 });
 
+test('background glue: Gemini arms its own clock, and its tick forces a reading of the Gemini store', async () => {
+  const alarms = fakeAlarms();
+  const glue = loadBackgroundGlue({
+    alarms,
+    stored: { geminiDisplayMode: 'tab', geminiBackgroundRefresh: true, geminiUsageRefreshMinutes: 8 },
+  });
+  await glue.applyUsageSettings();
+  assert.deepEqual(alarms.creates, [
+    { name: 'browserplug-usage-gemini', info: { delayInMinutes: 8, periodInMinutes: 8 } },
+  ], 'deleting the Gemini entry from the providers list must fail here');
+  assert.equal(glue.usageSampler.armedPeriod('gemini'), 8);
+  assert.deepEqual(glue.refreshCalls.gemini.slice(-1), [8], 'the store still gets its TTL');
+  alarms.onAlarm.fire('browserplug-usage-gemini');
+  assert.deepEqual(glue.sampled.gemini, [true], 'the tick forces a reading, not a cached one');
+  assert.deepEqual([glue.sampled.anthropic, glue.sampled.openai, glue.sampled.copilot, glue.sampled.mistral],
+    [[], [], [], []], 'and touches no other provider');
+});
+
+test('background glue: Gemini ships Disabled, so a ticked box alone arms nothing', async () => {
+  // A third-party site must not be contacted by an update, nor by a stray box under Disabled.
+  const alarms = fakeAlarms();
+  const glue = loadBackgroundGlue({ alarms, stored: { geminiBackgroundRefresh: true } });
+  await glue.applyUsageSettings();
+  assert.deepEqual(alarms.creates, []);
+  assert.equal(glue.usageSampler.armedPeriod('gemini'), null);
+  assert.deepEqual(glue.refreshCalls.gemini.slice(-1), [30], 'the store TTL defaults to 30 minutes (Gemini only)');
+});
+
+test('background glue: a stored Gemini "client" mode (no row exists) still runs the clock like Tab', async () => {
+  // Options offers Disabled and Tab only, but a profile may carry "client": the popup treats
+  // anything not Disabled as shown, so the clock must agree.
+  const alarms = fakeAlarms();
+  const glue = loadBackgroundGlue({
+    alarms, stored: { geminiDisplayMode: 'client', geminiBackgroundRefresh: true },
+  });
+  await glue.applyUsageSettings();
+  assert.equal(glue.usageSampler.armedPeriod('gemini'), 30, 'Gemini defaults to 30 minutes');
+});
+
 test('background glue: a stored mode this build does not know reads as the card default, as in the popup', async () => {
   // popup.js and options.js show such a card in its shipped mode. The clock has to agree, or
   // a card both pages show as Disabled is still polled in the background.
@@ -400,6 +439,7 @@ test('background glue: a stored mode this build does not know reads as the card 
     alarms,
     stored: {
       mistralDisplayMode: 'always', mistralBackgroundRefresh: true,      // ships disabled
+      geminiDisplayMode: 'client-row', geminiBackgroundRefresh: true,    // ships disabled
       openaiDisplayMode: 'somewhere-else', openaiBackgroundRefresh: true, // ships disabled
       copilotDisplayMode: 42, copilotBackgroundRefresh: true,             // ships on the row
       anthropicDisplayMode: 'bogus', anthropicBackgroundRefresh: true,    // ships on the row
@@ -407,6 +447,7 @@ test('background glue: a stored mode this build does not know reads as the card 
   });
   await glue.applyUsageSettings();
   assert.equal(glue.usageSampler.armedPeriod('mistral'), null, 'an unknown Mistral mode armed a clock');
+  assert.equal(glue.usageSampler.armedPeriod('gemini'), null, 'an unknown Gemini mode armed a clock');
   assert.equal(glue.usageSampler.armedPeriod('openai'), null, 'an unknown OpenAI mode armed a clock');
   assert.equal(glue.usageSampler.armedPeriod('copilot'), 5, 'the default is on the row, so the ticked box runs');
   assert.equal(glue.usageSampler.armedPeriod('anthropic'), 5);
@@ -466,7 +507,7 @@ test('background glue: the sampler is given storage.local, and a provider answer
 
 test('background glue: each usage message wakes its own provider from a back-off', () => {
   for (const [action, key] of [['getClaudeUsage', 'anthropic'], ['getOpenAIUsage', 'openai'],
-    ['getCopilotUsage', 'copilot'], ['getMistralUsage', 'mistral']]) {
+    ['getCopilotUsage', 'copilot'], ['getMistralUsage', 'mistral'], ['getGeminiUsage', 'gemini']]) {
     const at = BG_SRC.indexOf(`request.action === '${action}'`);
     assert.ok(at >= 0, `${action} handler not found`);
     assert.ok(BG_SRC.slice(at, at + 600).includes(`usageSampler.wake('${key}')`),
@@ -486,7 +527,8 @@ test('background glue: the shipped defaults arm no clock, and the listener watch
     BG_SRC.indexOf('// ---- end provider usage settings'));
   for (const key of ['anthropicDisplayMode', 'openaiDisplayMode', 'copilotDisplayMode', 'mistralDisplayMode',
     'anthropicBackgroundRefresh', 'openaiBackgroundRefresh', 'copilotBackgroundRefresh',
-    'mistralBackgroundRefresh', 'mistralUsageRefreshMinutes']) {
+    'mistralBackgroundRefresh', 'mistralUsageRefreshMinutes', 'geminiDisplayMode',
+    'geminiBackgroundRefresh', 'geminiUsageRefreshMinutes']) {
     assert.ok(block.includes(`changes.${key}`),
       `${key} decides whether a clock runs; not watching it leaves a change without effect `
       + 'until the next browser start');
@@ -499,7 +541,7 @@ test('the background defaults agree with the popup PROVIDER_MODE_DEFAULTS', () =
   const bgOf = (k) => (BG_SRC.match(new RegExp(`${k}:\\s*'(\\w+)'`)) || [])[1];
   const popupOf = (k) => (POPUP_SRC.match(new RegExp(`${k}:\\s*'(\\w+)'`)) || [])[1];
   for (const key of ['anthropicDisplayMode', 'openaiDisplayMode', 'copilotDisplayMode',
-    'mistralDisplayMode']) {
+    'mistralDisplayMode', 'geminiDisplayMode']) {
     assert.ok(bgOf(key), `${key} default not found in background.js`);
     assert.equal(bgOf(key), popupOf(key), `${key} default disagrees between background and popup`);
   }

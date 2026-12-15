@@ -1,6 +1,6 @@
 # BrowserPlug privacy policy
 
-Last updated: 2026-10-05. Applies to the BrowserPlug browser extension (Firefox, Chrome, Edge,
+Last updated: 2026-12-14. Applies to the BrowserPlug browser extension (Firefox, Chrome, Edge,
 Brave) and the BrowserPlug server that runs on your own machine.
 
 ## Summary
@@ -10,10 +10,15 @@ Brave) and the BrowserPlug server that runs on your own machine.
 - What the extension reads goes to the BrowserPlug server on your computer, which passes it to
   the MCP client you connected (your coding agent, editor or CLI). That client's privacy
   policy governs what happens next.
-- The extension makes a few requests of its own, listed below. Four use your logged-in
-  session (`claude.ai`, `chatgpt.com`, `github.com`, `admin.mistral.ai`) and each has an off
-  switch. The `chatgpt.com` and `admin.mistral.ai` ones are off until you turn them on.
+- The extension makes a few requests of its own, listed below. Five use your logged-in
+  session (`claude.ai`, `chatgpt.com`, `github.com`, `admin.mistral.ai`, `gemini.google.com`)
+  and each has an off switch. The `chatgpt.com`, `admin.mistral.ai` and `gemini.google.com`
+  ones are off until you turn them on.
 - The server downloads and runs the Tor client, but only when a tool call asks for `proxy="tor"`.
+- If you turn on the Google Gemini card, the server also reads usage from Antigravity's local
+  service on `127.0.0.1` (the card defaults to Both; pick Gemini app to skip Antigravity).
+  Nothing is read while the card is Disabled unless you press Re-check in Options, and
+  Antigravity data stays on your machine.
 
 ## What the extension can reach
 
@@ -65,8 +70,9 @@ The server keeps these records locally:
   lengths, and the host and path of URLs.
 
 To name MCP clients the server inspects local processes. For Kilo, pi and Copilot Chat badges
-it also reads their local logs and session stores for the provider, model and account. None of
-this leaves your machine.
+it also reads their local logs and session stores for the provider, model and account. When
+the Google Gemini card uses Antigravity (the default once enabled), the server also reads
+usage from Antigravity's local service. None of this leaves your machine.
 
 ## Connections the extension makes on its own
 
@@ -78,14 +84,17 @@ None goes to the author.
 | `chatgpt.com` | ChatGPT and Codex limit windows (a short-lived token, then usage) | As for `claude.ai`, after you enable the panel | Yes |
 | `github.com` | Copilot quotas and plan, plus the GitHub login they belong to (two requests), to flag a mismatch with VS Code's account | As for `claude.ai`. On by default | Yes |
 | `admin.mistral.ai`, `auth.mistral.ai` | From `admin.mistral.ai`, the two included Mistral allowances (Vibe & Studio and API: spent, limit, reset date) and your plan name; from `auth.mistral.ai`, your Mistral account id, to keep one usage history per account (three requests). The plan answer is a large organization record (its id, name, domain, roles and more); the extension reads two fields of it, the plan tier and plan code, and discards the rest. The account id answer also holds your email, name and device list; the extension discards them and keeps only the id | As for `claude.ai`, after you enable the panel | Yes |
+| `gemini.google.com` | Gemini 5-hour and weekly usage and your plan. If you are signed in to multiple Google accounts, it checks up to 10 accounts to find the highest Gemini plan, then reuses that account (one request). The page also contains your name and a Gemini access token; the extension reads only the account id, email address, plan tier and usage limits, and discards the rest | As for `claude.ai`, after you enable the panel (no new requests while the source is Antigravity; free accounts re-check for a paid plan every 6 hours) | Yes |
 | `models.dev` | Readable model and provider names for Kilo, pi and Copilot Chat badges; a public catalog, nothing about you is sent | When a badge needs a name the cache lacks | No |
 | `4.ident.me`, `4.tnedi.me` | Your public IPv4 address, for the Options WAN panel | Each time Options opens while a server answers on this machine and no public address is saved | No |
 | `check-host.net` | Whether `http://<your public address>:<WS port>/reachable` answers from the internet | Whenever the WAN panel is showing and an address is known, and on its Refresh button. A custom check URL in that panel replaces this host | No |
 
-The account requests read usage numbers, plan tier, reset times and, for GitHub, your login
-and, for Mistral, your plan name and account id, never conversations. To stop one, set its card to Disabled
-under Options ▸ Usage (Anthropic, OpenAI, GitHub Copilot or Mistral AI sessions). Disabled
-stops the request, not just the display, and so does signing out of the site in this profile.
+The account requests read usage numbers, plan and reset times (plus your GitHub login, and
+your Mistral or Google account id), never conversations. Your Gemini email address is shown on
+the Options page so you can see which Google account is active, and is not saved. To stop
+one, set its card to Disabled under Options ▸ Usage (Anthropic, OpenAI, GitHub Copilot,
+Mistral AI or Google Gemini sessions). Disabled stops the request, not just the display, and
+so does signing out of the site in this profile.
 For `models.dev`, untick Kilo sessions ▸ "Clarify model & provider names". The WAN requests have
 no switch: saving your own public address skips `ident.me`, and not opening the WAN panel skips
 `check-host.net`. The DeepSeek panel is a local clock and fetches nothing.
@@ -98,6 +107,17 @@ no switch: saving your own public address skips `ident.me`, and not opening the 
   the Tor network, and the tab's traffic goes through it. Nothing downloads at startup, and
   `BROWSERPLUG_TOR_BIN` points at a `tor` you installed yourself instead. A `proxy` argument
   can also name any other SOCKS address.
+- Antigravity. When the Google Gemini card is enabled and set to Antigravity or Both (the
+  default), the extension asks the server to read Antigravity's usage on the same machine. The
+  server reads Antigravity's discovery file (`~/.gemini/antigravity/daemon/`) for a local
+  `127.0.0.1` port and token, checks that Antigravity's language server owns that port, and
+  makes two read-only requests over plain HTTP for your usage limits, plan name and signed-in
+  email. The token is sent only to that port and is never logged. The server returns your
+  usage, reset times, plan, email address (shown on the Options page, not saved) and a hash of the
+  email. It caches that last reading in memory only and drops it after about an hour without
+  requests. Any other browser connected to the server can request the same reading, email
+  included. Because this uses Antigravity's private local interface, an Antigravity update
+  could change or break it.
 - Installing the server's Python dependencies contacts PyPI, and `uv` may fetch a Python
   interpreter. That is your package manager's traffic.
 
@@ -107,13 +127,18 @@ In your browser profile:
 
 - `storage.sync`, which Firefox Sync or Chrome Sync copies to your other devices through your
   browser vendor: server host and ports, a connection token if you typed one in, retry and
-  timeout values, interface and provider-panel options, the censoring switch and patterns, and
-  the WAN panel's public address and check URL. No page content.
+  timeout values, interface and provider-panel options (including the Google Gemini source),
+  the censoring switch and patterns, and the WAN panel's public address and check URL. No page
+  content.
 - `storage.local`, this device only: the instance id, the device token fetched from your local
-  server, cached usage numbers, usage history per account (keyed by claude.ai organization id,
-  ChatGPT account id, GitHub login and Mistral account id, up to six accounts per provider; for
-  Mistral, one line per allowance, Vibe & Studio and API),
-  cached model names, proxy routing state, and any sample you paste into the censoring Test box.
+  server, cached usage numbers, usage history per account (up to six accounts per provider,
+  keyed by claude.ai organization id, ChatGPT account id, GitHub login, Mistral account id,
+  Google account id or a hash of your Antigravity email), cached model names, proxy routing
+  state, and any sample you paste into the censoring Test box. For Mistral, history keeps
+  separate lines for Vibe & Studio and API. For Gemini and Antigravity, your email address is
+  not saved; BrowserPlug stores only the last `/u/N` Google account index, a retry timer when
+  signed out of the Gemini app, and the last Antigravity reading (kept for up to seven days as
+  a dimmed fallback while Antigravity is unavailable).
 - Memory, until the tab or browser closes: per-tab rings of recent requests, console lines and
   navigations. On Chrome, Edge and Brave a service worker restart clears them.
 

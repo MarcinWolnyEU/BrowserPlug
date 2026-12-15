@@ -22,10 +22,11 @@ const CENSOR_PANEL_JS = readFileSync(path.join(__dirname, '../../extension-gecko
 // The Closed shadow roots card in Advanced: options.js only hooks it.
 const CLOSED_ROOTS_JS = readFileSync(path.join(__dirname, '../../extension-gecko/closed-roots.js'), 'utf8');
 // The Copilot card's sign-in wording; options.html loads it before options.js, and
-// refreshCopilotAuth does nothing without it. The Mistral card's wording lives in its view
-// module the same way.
+// refreshCopilotAuth does nothing without it. The Mistral and Google Gemini cards' wording
+// lives in their view modules the same way.
 const COPILOT_VIEW_JS = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/copilot-view.js'), 'utf8');
 const MISTRAL_VIEW_JS = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/mistral-view.js'), 'utf8');
+const GEMINI_VIEW_JS = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/gemini-view.js'), 'utf8');
 
 // jsdom has no SubtleCrypto; lend the page Node's, then load ws-crypto.js the way the
 // page's <script> tag would.
@@ -154,6 +155,7 @@ async function initOptions(opts = {}) {
   loadWsCrypto(window);
   window.eval(COPILOT_VIEW_JS);
   window.eval(MISTRAL_VIEW_JS);
+  window.eval(GEMINI_VIEW_JS);
   if (!opts.noBodyCensor) window.eval(BODY_CENSOR_JS);
   window.eval(CENSOR_PANEL_JS);
   window.eval(CLOSED_ROOTS_JS);
@@ -265,7 +267,11 @@ test('options: the DeepSeek peak lead is its own setting, clamped like the Anthr
 // what this file is really pinning is the spelling of the values and the defaults.
 
 const MODE_SELECTS = ['anthropicDisplayMode', 'openaiDisplayMode', 'copilotDisplayMode',
-  'mistralDisplayMode', 'deepseekDisplayMode'];
+  'mistralDisplayMode', 'geminiDisplayMode', 'deepseekDisplayMode'];
+
+// Google Gemini is the one card with two modes: the server names no Google client, so a
+// "below client" option would draw nothing on any row.
+const TAB_ONLY_SELECTS = ['geminiDisplayMode'];
 
 function setSelect(window, id, value) {
   const el = window.document.getElementById(id);
@@ -274,23 +280,24 @@ function setSelect(window, id, value) {
   return el;
 }
 
-test('options: every provider card offers the same three display modes', async () => {
+test('options: every provider card offers the same three display modes, except Gemini with two', async () => {
   // Same three everywhere on purpose: a provider whose panel behaved differently from
-  // its neighbour would need explaining on every card.
+  // its neighbour would need explaining on every card. The one exception is listed in
+  // TAB_ONLY_SELECTS and says why.
   const { window } = await initOptions();
   try {
     for (const id of MODE_SELECTS) {
       const el = window.document.getElementById(id);
       assert.ok(el, `${id} is missing from options.html`);
       assert.deepEqual(Array.from(el.options).map((o) => o.value),
-        ['disabled', 'tab', 'client'], id);
+        TAB_ONLY_SELECTS.includes(id) ? ['disabled', 'tab'] : ['disabled', 'tab', 'client'], id);
     }
   } finally {
     window.close();
   }
 });
 
-test('options: Anthropic and Copilot default to the row, OpenAI, Mistral and DeepSeek to off', async () => {
+test('options: Anthropic and Copilot default to the row, OpenAI, Mistral, Gemini and DeepSeek to off', async () => {
   // OpenAI needs a signed-in chatgpt.com profile, and a panel that can only say "not
   // signed in" is not a default worth having. Mistral is the same, and an update must not
   // start contacting a third-party site by itself. DeepSeek's price clock is opt-in.
@@ -301,19 +308,20 @@ test('options: Anthropic and Copilot default to the row, OpenAI, Mistral and Dee
     assert.equal(window.document.getElementById('openaiDisplayMode').value, 'disabled');
     assert.equal(window.document.getElementById('copilotDisplayMode').value, 'client');
     assert.equal(window.document.getElementById('mistralDisplayMode').value, 'disabled');
+    assert.equal(window.document.getElementById('geminiDisplayMode').value, 'disabled');
   } finally {
     window.close();
   }
 });
 
-test('options: the Mistral AI card sits directly above DeepSeek, right after GitHub Copilot', async () => {
+test('options: the provider cards run Anthropic, Google Gemini, OpenAI, GitHub Copilot, Mistral AI, DeepSeek', async () => {
   const { window } = await initOptions();
   try {
     const titles = [...window.document.querySelectorAll('.card h2')].map((h) => h.textContent.trim());
-    const at = titles.indexOf('Mistral AI sessions');
-    assert.ok(at > 0, 'the card is missing from options.html');
-    assert.equal(titles[at - 1], 'GitHub Copilot sessions');
-    assert.equal(titles[at + 1], 'DeepSeek sessions');
+    const at = titles.indexOf('Anthropic sessions');
+    assert.ok(at > 0, 'the Anthropic card is missing from options.html');
+    assert.deepEqual(titles.slice(at, at + 6), ['Anthropic sessions', 'Google Gemini sessions', 'OpenAI sessions',
+      'GitHub Copilot sessions', 'Mistral AI sessions', 'DeepSeek sessions']);
   } finally {
     window.close();
   }
@@ -335,6 +343,11 @@ test('options: a display mode persists under the key the popup reads', async () 
     await flush();
     assert.equal(store.mistralDisplayMode, 'tab');
     assert.notEqual(store.copilotDisplayMode, 'tab', 'one card does not move another');
+
+    setSelect(window, 'geminiDisplayMode', 'tab');
+    await flush();
+    assert.equal(store.geminiDisplayMode, 'tab');
+    assert.notEqual(store.mistralDisplayMode, 'client', 'one card does not move another');
   } finally {
     window.close();
   }
@@ -375,6 +388,20 @@ test('options: turning a panel off hides the settings that only mean something w
       assert.equal(field(id).hidden, false, `${id} shows once the card is on`);
     }
 
+    for (const id of ['geminiBackgroundRefresh', 'geminiUsageRefreshMinutes']) {
+      assert.equal(field(id).hidden, true, `${id}: Gemini ships disabled`);
+    }
+    setSelect(window, 'geminiDisplayMode', 'tab');
+    await flush();
+    for (const id of ['geminiBackgroundRefresh', 'geminiUsageRefreshMinutes']) {
+      assert.equal(field(id).hidden, false, `${id} shows once the card is on`);
+    }
+    setSelect(window, 'geminiDisplayMode', 'disabled');
+    await flush();
+    for (const id of ['geminiBackgroundRefresh', 'geminiUsageRefreshMinutes']) {
+      assert.equal(field(id).hidden, true, `${id} goes again with the card`);
+    }
+
     setSelect(window, 'anthropicDisplayMode', 'tab');
     await flush();
     for (const id of ids) {
@@ -404,7 +431,8 @@ test('options: the advanced connection settings sit on one line with no help tex
 test('options: the background query box ships off and persists under the key the background reads', async () => {
   const { window, store } = await initOptions();
   try {
-    for (const id of ['anthropicBackgroundRefresh', 'openaiBackgroundRefresh', 'mistralBackgroundRefresh']) {
+    for (const id of ['anthropicBackgroundRefresh', 'openaiBackgroundRefresh', 'mistralBackgroundRefresh',
+      'geminiBackgroundRefresh']) {
       assert.equal(window.document.getElementById(id).checked, false, `${id} ships unticked`);
     }
     assert.equal(window.document.getElementById('deepseekBackgroundRefresh'), null,
@@ -448,6 +476,15 @@ test('options: the box label quotes the refresh rate as it is typed', async () =
     mistralField.dispatchEvent(new window.Event('input', { bubbles: true }));
     assert.match(window.document.querySelector('label[for="mistralBackgroundRefresh"]').textContent,
       /every 30 min/, 'and so is the Mistral one');
+    const geminiField = window.document.getElementById('geminiUsageRefreshMinutes');
+    geminiField.value = '20';
+    geminiField.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.match(window.document.querySelector('label[for="geminiBackgroundRefresh"]').textContent,
+      /every 20 min/, 'and the Google Gemini one');
+    geminiField.value = '';
+    geminiField.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.match(window.document.querySelector('label[for="geminiBackgroundRefresh"]').textContent,
+      /every 30 min/, 'a blank Gemini field falls back to its 30-minute default, matching saveProviderSettings');
   } finally {
     window.close();
   }
@@ -509,6 +546,64 @@ test('options: the Mistral card saves its box and rate, and greys them when off'
   }
 });
 
+test('options: the Google Gemini card saves its box and rate, and greys them when off', async () => {
+  const { window, store } = await initOptions();
+  try {
+    const $ = (id) => window.document.getElementById(id);
+    // It ships Disabled; switch it on, as a user would, before touching what sits under it.
+    setSelect(window, 'geminiDisplayMode', 'tab');
+    $('geminiBackgroundRefresh').checked = true;
+    $('geminiBackgroundRefresh').dispatchEvent(new window.Event('change', { bubbles: true }));
+    $('geminiUsageRefreshMinutes').value = '9';
+    $('geminiUsageRefreshMinutes').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flush();
+    assert.deepEqual([store.geminiDisplayMode, store.geminiBackgroundRefresh, store.geminiUsageRefreshMinutes],
+      ['tab', true, 9], 'the keys the background and popup read');
+
+    $('geminiUsageRefreshMinutes').value = '900';
+    $('geminiUsageRefreshMinutes').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flush();
+    assert.equal(store.geminiUsageRefreshMinutes, 60, 'clamped like the other cards');
+    $('geminiUsageRefreshMinutes').value = '0';
+    $('geminiUsageRefreshMinutes').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flush();
+    assert.equal(store.geminiUsageRefreshMinutes, 1, 'and from below');
+
+    setSelect(window, 'geminiDisplayMode', 'disabled');
+    await flush();
+    assert.equal(store.geminiDisplayMode, 'disabled');
+    for (const id of ['geminiBackgroundRefresh', 'geminiUsageRefreshMinutes']) {
+      assert.equal($(id).disabled, true, id);
+    }
+    assert.notEqual(store.copilotDisplayMode, 'disabled', 'one card does not move another');
+  } finally {
+    window.close();
+  }
+});
+
+test('options: a stored Gemini "client" shows as the Usage-tab option and does not break the select', async () => {
+  // The popup tests only `!== 'disabled'`, so a stored 'client' already behaves as 'tab'.
+  // The select has no 'client' option; an unmatched value would leave it blank, and the
+  // next save of any provider setting would then store 'disabled'.
+  const { window, store } = await initOptions({ seed: { geminiDisplayMode: 'client' } });
+  try {
+    const select = window.document.getElementById('geminiDisplayMode');
+    assert.equal(select.value, 'tab');
+    assert.equal(select.selectedIndex, 1, 'a real option is selected');
+    const field = (id) => window.document.getElementById(id).closest('.field');
+    assert.equal(field('geminiBackgroundRefresh').hidden, false, 'the card counts as on');
+
+    // Saving anything on the page stores the tab mode, not Disabled.
+    const box = window.document.getElementById('geminiBackgroundRefresh');
+    box.checked = true;
+    box.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flush();
+    assert.equal(store.geminiDisplayMode, 'tab');
+  } finally {
+    window.close();
+  }
+});
+
 test('options: a stored mode this build does not know falls back to the card default', async () => {
   // A value from a newer build, or a hand-edited profile. A select showing nothing is
   // worse than a select showing the shipped answer.
@@ -516,13 +611,14 @@ test('options: a stored mode this build does not know falls back to the card def
   // pages draw the card the same way.
   const { window } = await initOptions({ seed: {
     anthropicDisplayMode: 'somewhere-else', copilotDisplayMode: 'always', openaiDisplayMode: 'x',
-    mistralDisplayMode: 'always' } });
+    mistralDisplayMode: 'always', geminiDisplayMode: 'always' } });
   try {
     const value = (id) => window.document.getElementById(id).value;
     assert.equal(value('anthropicDisplayMode'), 'client', 'Anthropic ships on the row');
     assert.equal(value('copilotDisplayMode'), 'client', 'Copilot ships on the row');
     assert.equal(value('openaiDisplayMode'), 'disabled', 'OpenAI ships off');
     assert.equal(value('mistralDisplayMode'), 'disabled', 'Mistral ships off');
+    assert.equal(value('geminiDisplayMode'), 'disabled', 'Google Gemini ships off');
   } finally {
     window.close();
   }
@@ -2149,6 +2245,26 @@ test('options: the feedback list follows typing before anything is saved', async
   }
 });
 
+test('options: Reset to defaults puts the Gemini card back to Disabled, 30 minutes, box unticked', async () => {
+  const { window, store } = await initOptions({ seed: {
+    geminiDisplayMode: 'tab', geminiBackgroundRefresh: true, geminiUsageRefreshMinutes: 17 } });
+  try {
+    const $ = (id) => window.document.getElementById(id);
+    assert.equal($('geminiDisplayMode').value, 'tab');
+    assert.equal($('geminiUsageRefreshMinutes').value, '17');
+    $('resetDefaults').click();
+    await flush();
+    await flush();
+    assert.equal('geminiDisplayMode' in store, false, 'storage.sync was cleared');
+    assert.equal($('geminiDisplayMode').value, 'disabled');
+    assert.equal($('geminiBackgroundRefresh').checked, false);
+    assert.equal($('geminiUsageRefreshMinutes').value, '30', 'round 3: the card ships at 30 minutes');
+    assert.equal($('geminiBackgroundRefresh').closest('.field').hidden, true, 'its sub-fields hide again');
+  } finally {
+    window.close();
+  }
+});
+
 test('options: Reset to defaults puts the censor settings back to raw', async () => {
   const { window, store, local } = await initOptions({ seed: {
     censorSecrets: true, censorPatterns: ['abc'] }, seedLocal: { censorTestText: 'abc' } });
@@ -2185,7 +2301,7 @@ test('options: without the module the page says so and never overwrites stored p
 // Each card's help text promises that Disabled stops the requests to its site, and the
 // sign-in line is drawn from a forced usage read, which is such a request.
 
-const USAGE_ACTIONS = ['getClaudeUsage', 'getOpenAIUsage', 'getCopilotUsage', 'getMistralUsage'];
+const USAGE_ACTIONS = ['getClaudeUsage', 'getOpenAIUsage', 'getCopilotUsage', 'getMistralUsage', 'getGeminiUsage'];
 
 async function initRecordingUsage(seed) {
   const sent = [];
@@ -2203,9 +2319,11 @@ async function initRecordingUsage(seed) {
 test('options: a Disabled provider card sends nothing to its site when the page opens', async () => {
   const { window, document, sent } = await initRecordingUsage({
     anthropicDisplayMode: 'disabled', openaiDisplayMode: 'disabled', copilotDisplayMode: 'disabled',
-    mistralDisplayMode: 'disabled' });
+    mistralDisplayMode: 'disabled', geminiDisplayMode: 'disabled' });
   try {
     assert.deepEqual(sent, [], 'a Disabled card still checked its sign-in');
+    assert.match(document.getElementById('geminiAuthText').textContent, /Disabled.*gemini\.google\.com/);
+    assert.equal(document.getElementById('geminiSignIn').hidden, true);
     assert.match(document.getElementById('copilotAuthText').textContent, /Disabled/);
     assert.equal(document.getElementById('copilotSignIn').hidden, true);
     assert.match(document.getElementById('mistralAuthText').textContent, /Disabled.*chat\.mistral\.ai/);
@@ -2228,6 +2346,18 @@ test('options: a Disabled provider card sends nothing to its site when the page 
     document.getElementById('mistralAuthRecheck').click();
     await flush();
     assert.deepEqual(sent.slice(2), ['getMistralUsage', 'getMistralUsage'], 'Re-check asks whatever the mode');
+
+    setSelect(window, 'geminiDisplayMode', 'tab');
+    await flush();
+    assert.deepEqual(sent.slice(4), ['getGeminiUsage'], 'switching the Gemini card on checks it, once');
+    setSelect(window, 'geminiDisplayMode', 'disabled');
+    await flush();
+    assert.deepEqual(sent.slice(4), ['getGeminiUsage'], 'and switching it off asks nobody');
+    assert.match(document.getElementById('geminiAuthHelp').textContent, /Re-check asks anyway.*Both.*Antigravity/,
+      'a Disabled Gemini card says that Re-check reads Antigravity too, since Both is the default');
+    document.getElementById('geminiAuthRecheck').click();
+    await flush();
+    assert.deepEqual(sent.slice(4), ['getGeminiUsage', 'getGeminiUsage'], 'Re-check asks whatever the mode');
   } finally {
     window.close();
   }
@@ -2238,7 +2368,7 @@ test('options: the cards that ship on check their sign-in when the page opens', 
   try {
     // Exactly once each: the page's init runs once (dom-ready.mjs).
     assert.deepEqual([...sent].sort(), ['getClaudeUsage', 'getCopilotUsage'],
-      'Anthropic and Copilot ship on; OpenAI and Mistral ship off');
+      'Anthropic and Copilot ship on; OpenAI, Mistral and Gemini ship off');
   } finally {
     window.close();
   }
@@ -2275,6 +2405,580 @@ test('options: the Mistral sign-in line is painted from one forced read, with a 
     assert.equal(signIn.hidden, false);
     signIn.click();
     assert.deepEqual(tabsCreated.map((t) => t.url), ['https://chat.mistral.ai/']);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: the Gemini sign-in line is painted from one forced read: plan and account, signed out, stalled', async () => {
+  const replies = [];
+  const answers = [
+    { success: true, data: { ok: true, plan: 'Pro', accountEmail: 'user@example.org', accountId: '100000000000000000001',
+      session: { percent: 12, resetsAt: null, windowSeconds: 18000, windowName: '5-hour' },
+      weekly: { percent: 3, resetsAt: null, windowSeconds: 604800, windowName: 'weekly' } } },
+    { success: true, data: { ok: false, signedOut: true, error: 'not signed in to gemini.google.com' } },
+    { success: true, data: { ok: false, stalled: true, error: 'gemini.google.com did not answer in 15 s' } },
+    { success: true, data: { ok: true, stale: true, stalled: false, plan: 'Free', error: 'HTTP 500' } },
+    { success: true, data: { ok: true, noLimits: true, session: null, weekly: null } },
+  ];
+  const { window, document, tabsCreated } = await initOptions({
+    seed: { geminiDisplayMode: 'tab' },
+    sendMessage: async (msg) => {
+      if (!msg || msg.action !== 'getGeminiUsage') return { success: false, error: 'stub' };
+      replies.push(msg);
+      return answers[replies.length - 1] || { success: false, error: 'stub' };
+    },
+  });
+  await flush();
+  try {
+    const $ = (id) => document.getElementById(id);
+    const recheck = async () => { $('geminiAuthRecheck').click(); await flush(); };
+    assert.equal($('geminiAuthText').textContent,
+      'Signed in to gemini.google.com in this browser (Pro plan, user@example.org)', 'checked on open: the card is on');
+    assert.deepEqual(replies.map((m) => [m.action, m.force]), [['getGeminiUsage', true]], 'a forced read, not the cache');
+    assert.equal($('geminiAuthDot').className, 'token-state-dot ok');
+    assert.match($('geminiAuthHelp').textContent, /5-hour 12% · weekly 3%/);
+    assert.equal($('geminiSignIn').hidden, true);
+
+    await recheck();
+    assert.equal($('geminiAuthText').textContent, 'Not signed in to gemini.google.com in this browser.');
+    assert.equal($('geminiAuthDot').className, 'token-state-dot warn');
+    assert.equal($('geminiSignIn').hidden, false);
+    $('geminiSignIn').click();
+    assert.deepEqual(tabsCreated.map((t) => t.url), ['https://gemini.google.com/']);
+
+    await recheck();
+    assert.equal($('geminiAuthText').textContent, 'gemini.google.com is not answering BrowserPlug.');
+    assert.equal($('geminiAuthDot').className, 'token-state-dot bad');
+    assert.match($('geminiAuthHelp').textContent, /gemini\.google\.com did not answer in 15 s\. If gemini\.google\.com opens normally/);
+    assert.equal($('geminiSignIn').hidden, true, 'a stuck connection is not fixed by signing in');
+
+    await recheck();
+    assert.match($('geminiAuthText').textContent, /last refresh failed/);
+    assert.equal($('geminiAuthDot').className, 'token-state-dot warn');
+    assert.equal($('geminiSignIn').hidden, false);
+
+    await recheck();
+    assert.equal($('geminiAuthDot').className, 'token-state-dot ok');
+    assert.match($('geminiAuthHelp').textContent, /Workspace accounts have no usage page/);
+
+    await recheck(); // the stub runs out of answers: a failed read
+    assert.equal($('geminiAuthText').textContent, 'Could not read your Gemini usage.');
+    assert.equal($('geminiAuthDot').className, 'token-state-dot bad');
+    assert.equal($('geminiSignIn').hidden, false);
+    assert.equal($('geminiAuthRecheck').disabled, false, 'Re-check is usable again');
+  } finally {
+    window.close();
+  }
+});
+
+test('options: the Gemini card is in the Usage pane and the account choice has no setting', async () => {
+  const { window } = await initOptions();
+  try {
+    const usage = window.document.getElementById('pane-usage');
+    for (const id of ['geminiDisplayMode', 'geminiBackgroundRefresh', 'geminiUsageRefreshMinutes']) {
+      assert.ok(usage.querySelector('#' + id), id + ' is not in the Usage pane');
+    }
+    const card = window.document.getElementById('geminiDisplayMode').closest('.card');
+    // Round 2 added the source select (Gemini app / Antigravity / Both); it picks a place to
+    // read from, not an account, so the card still has no account picker.
+    assert.deepEqual([...card.querySelectorAll('select')].map((e) => e.id), ['geminiDisplayMode', 'geminiSource'],
+      'no account picker: the account is found, not configured');
+    assert.match(card.querySelector('.field select').parentElement.textContent,
+      /names it on this card/, 'the help says which account is read');
+    assert.match(card.querySelector('.field select').parentElement.textContent, /Ships disabled/);
+  } finally {
+    window.close();
+  }
+});
+
+// --- Google Gemini source (round 2): Gemini app, Antigravity, or both -----------------------
+
+const GEMINI_SOURCE_VALUES = ['app', 'antigravity', 'both'];
+const geminiField = (window, id) => window.document.getElementById(id).closest('.field');
+
+// Readings as the background hands them over (shapes: vendor/gemini-data.js), one per state.
+const appReading = (extra = {}) => ({ ok: true, plan: 'Pro', accountEmail: 'user@example.org',
+  session: { percent: 12, resetsAt: null, windowSeconds: 18000, windowName: '5-hour' },
+  weekly: { percent: 3, resetsAt: null, windowSeconds: 604800, windowName: 'weekly' }, ...extra });
+const agLeg = (state, extra = {}) => ({ state, ok: false, stale: false, error: null, plan: null, label: null,
+  models: { session: null, weekly: null }, other: { session: null, weekly: null }, ...extra });
+const agGood = () => agLeg('ok', { ok: true, plan: 'Google AI Pro', label: 'user@example.org',
+  models: { session: { percent: 40, resetsAt: null, windowSeconds: 18000, windowName: '5-hour' },
+    weekly: { percent: 25, resetsAt: null, windowSeconds: 604800, windowName: 'weekly' } } });
+const agReading = (leg) => ({ source: 'antigravity', ok: leg.ok, antigravity: leg });
+const bothReading = (app, leg) => ({ source: 'both', ok: !!(app.ok || leg.ok), ...app,
+  app: { ok: !!app.ok, signedOut: !!app.signedOut, stalled: !!app.stalled, stale: !!app.stale,
+    error: app.error || null, noLimits: !!app.noLimits },
+  antigravity: leg });
+
+test('options: the Gemini source select offers Gemini app, Antigravity and Both, ships on Both, and is no display mode', async () => {
+  const { window } = await initOptions();
+  try {
+    const el = window.document.getElementById('geminiSource');
+    assert.ok(el, 'geminiSource is missing from options.html');
+    assert.deepEqual(Array.from(el.options).map((o) => o.value), GEMINI_SOURCE_VALUES);
+    assert.deepEqual(Array.from(el.options).map((o) => o.textContent.trim()), ['Gemini app', 'Antigravity', 'Both']);
+    assert.equal(el.value, 'both', 'round 3: Both is the default');
+    assert.ok(!MODE_SELECTS.includes('geminiSource'), 'the source is not one of the three display modes');
+    assert.ok(el.closest('.card').contains(window.document.getElementById('geminiDisplayMode')), 'it sits on the Gemini card');
+    const help = el.closest('.field').textContent;
+    assert.match(help, /read by the BrowserPlug server/);
+    assert.match(help, /same computer as the server/);
+    assert.match(help, /local interface/);
+    assert.match(help, /Both is the default/);
+    assert.match(help, /Nothing is read while the card is Disabled/);
+    const modeHelp = window.document.getElementById('geminiDisplayMode').closest('.field').textContent;
+    assert.match(modeHelp, /reads both the Gemini app and Antigravity unless you pick another source/);
+    assert.match(modeHelp, /Disabled reads neither/);
+    assert.ok(window.document.getElementById('pane-usage').querySelector('#geminiSource'), 'on the Usage pane');
+  } finally {
+    window.close();
+  }
+});
+
+test('options: the Gemini source select hides with the card while it is Disabled', async () => {
+  const { window } = await initOptions();
+  try {
+    assert.equal(geminiField(window, 'geminiSource').hidden, true, 'Gemini ships disabled');
+    setSelect(window, 'geminiDisplayMode', 'tab');
+    await flush();
+    assert.equal(geminiField(window, 'geminiSource').hidden, false, 'shown once the card is on');
+    assert.equal(window.document.getElementById('geminiSource').disabled, false);
+    setSelect(window, 'geminiDisplayMode', 'disabled');
+    await flush();
+    assert.equal(geminiField(window, 'geminiSource').hidden, true, 'and gone with it');
+    assert.equal(window.document.getElementById('geminiSource').disabled, true);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: the Gemini source persists under geminiSource, loads back, and survives other saves', async () => {
+  const { window, store } = await initOptions({ seed: { geminiDisplayMode: 'tab' } });
+  try {
+    for (const value of ['antigravity', 'both', 'app']) {
+      setSelect(window, 'geminiSource', value);
+      await flush();
+      assert.equal(store.geminiSource, value);
+    }
+    setSelect(window, 'geminiSource', 'both');
+    await flush();
+    setSelect(window, 'copilotDisplayMode', 'tab'); // another card saves the whole provider form
+    await flush();
+    assert.equal(store.geminiSource, 'both', 'another save keeps it');
+  } finally {
+    window.close();
+  }
+  for (const value of ['antigravity', 'both']) {
+    const reopened = await initOptions({ seed: { geminiDisplayMode: 'tab', geminiSource: value } });
+    try {
+      assert.equal(reopened.window.document.getElementById('geminiSource').value, value, `${value} is shown again`);
+    } finally {
+      reopened.window.close();
+    }
+  }
+});
+
+test('options: an unknown stored Gemini source reads as Both, and the next save writes both', async () => {
+  const { window, store } = await initOptions({ seed: { geminiDisplayMode: 'tab', geminiSource: 'somewhere-else' } });
+  try {
+    const select = window.document.getElementById('geminiSource');
+    assert.equal(select.value, 'both');
+    assert.ok(select.selectedIndex >= 0, 'a real option is selected, not a blank select');
+    setChecked(window, 'geminiBackgroundRefresh', true);
+    await flush();
+    assert.equal(store.geminiSource, 'both', 'never stores an empty or foreign value');
+  } finally {
+    window.close();
+  }
+});
+
+test('options: Reset to defaults puts the Gemini source back to Both, and the rate to 30', async () => {
+  const { window, store } = await initOptions({ seed: { geminiDisplayMode: 'tab', geminiSource: 'antigravity', geminiUsageRefreshMinutes: 12 } });
+  try {
+    const $ = (id) => window.document.getElementById(id);
+    assert.equal($('geminiSource').value, 'antigravity');
+    $('resetDefaults').click();
+    await flush();
+    await flush();
+    assert.equal('geminiSource' in store, false, 'storage.sync was cleared');
+    assert.equal($('geminiSource').value, 'both');
+    assert.equal($('geminiUsageRefreshMinutes').value, '30');
+    assert.equal($('geminiSource').closest('.field').hidden, true, 'hidden again with the card');
+  } finally {
+    window.close();
+  }
+});
+
+test('options: changing the Gemini source saves it, then asks getGeminiUsage once; Disabled asks nobody', async () => {
+  const sent = [];
+  const stored = [];
+  let sync;
+  const { window, store } = await initOptions({
+    seed: { geminiDisplayMode: 'tab' },
+    sendMessage: async (msg) => {
+      if (msg && msg.action === 'getGeminiUsage') {
+        sent.push(msg.action);
+        stored.push(sync && sync.geminiSource); // what the background would read at that moment
+      }
+      return { success: false, error: 'stub' };
+    },
+  });
+  sync = store;
+  await flush();
+  try {
+    assert.deepEqual(sent, ['getGeminiUsage'], 'the card is on: checked once when the page opens');
+    setSelect(window, 'geminiSource', 'antigravity');
+    await flush();
+    assert.deepEqual(sent, ['getGeminiUsage', 'getGeminiUsage'], 'a source change asks once');
+    assert.equal(stored[1], 'antigravity', 'the new source is stored before the check, so the read uses it');
+    setSelect(window, 'geminiSource', 'both');
+    await flush();
+    assert.equal(sent.length, 3);
+    assert.equal(stored[2], 'both');
+
+    setSelect(window, 'geminiDisplayMode', 'disabled');
+    await flush();
+    assert.equal(sent.length, 3, 'switching the card off asks nobody');
+    // The select is hidden then; a change event on it (hand-driven) still asks nobody.
+    setSelect(window, 'geminiSource', 'app');
+    await flush();
+    assert.equal(sent.length, 3, 'Disabled asks nobody, whatever the source does');
+    assert.equal(store.geminiSource, 'app');
+    assert.match(window.document.getElementById('geminiAuthText').textContent, /Disabled.*gemini\.google\.com/);
+    assert.equal(window.document.getElementById('geminiAuthApp').hidden, false, 'the Disabled line is visible');
+    assert.equal(window.document.getElementById('geminiAuthAg').hidden, true);
+  } finally {
+    window.close();
+  }
+});
+
+// One forced read, answered by the next entry of `answers`; returns the page and a recheck().
+async function initGeminiAuth(seed, answers) {
+  const replies = [];
+  const opened = await initOptions({
+    seed: { geminiDisplayMode: 'tab', ...seed },
+    sendMessage: async (msg) => {
+      if (!msg || msg.action !== 'getGeminiUsage') return { success: false, error: 'stub' };
+      replies.push(msg);
+      return answers[replies.length - 1] || { success: false, error: 'stub' };
+    },
+  });
+  await flush();
+  const $ = (id) => opened.window.document.getElementById(id);
+  const recheck = async () => { $('geminiAuthRecheck').click(); await flush(); };
+  const lines = () => ({
+    app: { hidden: $('geminiAuthApp').hidden, dot: $('geminiAuthDot').className, text: $('geminiAuthText').textContent,
+      help: $('geminiAuthHelp').textContent },
+    ag: { hidden: $('geminiAuthAg').hidden, dot: $('geminiAgAuthDot').className, text: $('geminiAgAuthText').textContent,
+      help: $('geminiAgAuthHelp').textContent },
+    signIn: !$('geminiSignIn').hidden,
+  });
+  return { ...opened, replies, $, recheck, lines };
+}
+
+test('options: with Antigravity alone the card paints one Antigravity line, no app line and no sign-in button', async () => {
+  const { window, $, recheck, lines, replies } = await initGeminiAuth({ geminiSource: 'antigravity' }, [
+    { success: true, data: agReading(agGood()) },
+    { success: true, data: agReading(agLeg('not_running')) },
+    { success: true, data: agReading(agLeg('signed_out')) },
+    { success: true, data: agReading(agLeg('pending')) },
+    { success: true, data: agReading(agLeg('unreadable', { error: 'HTTP 500' })) },
+    { success: true, data: agReading(agLeg('no_server', { error: 'not connected' })) },
+    { success: true, data: agReading(agLeg('server_no_answer', { error: 'no answer in 6 s' })) },
+    { success: true, data: agReading(agGood()) },
+  ]);
+  try {
+    let l = lines();
+    assert.equal(l.app.hidden, true, 'the app is not read, so no app line');
+    assert.equal(l.ag.hidden, false);
+    assert.equal(l.ag.text, 'Antigravity is running and signed in (Google AI Pro plan, user@example.org)');
+    assert.equal(l.ag.dot, 'token-state-dot ok');
+    assert.match(l.ag.help, /Gemini models 5-hour 40% · weekly 25%/);
+    assert.equal(l.signIn, false, 'nothing to sign in to in the browser');
+    assert.deepEqual(replies.map((m) => [m.action, m.force]), [['getGeminiUsage', true]], 'a forced read');
+
+    const cases = [
+      ['not_running', 'Antigravity is not running.', 'warn'],
+      ['signed_out', 'Antigravity is not signed in.', 'warn'],
+      ['pending', 'Reading Antigravity…', 'warn'],
+      ['unreadable', 'Could not read Antigravity usage.', 'bad'],
+      ['no_server', 'This browser is not connected to the BrowserPlug server.', 'bad'],
+      ['server_no_answer', 'The BrowserPlug server did not answer.', 'bad'],
+    ];
+    for (const [state, text, tone] of cases) {
+      await recheck();
+      l = lines();
+      assert.equal(l.ag.text, text, state);
+      assert.equal(l.ag.dot, `token-state-dot ${tone}`, state);
+      assert.equal(l.app.hidden, true, state);
+      assert.equal(l.signIn, false, `${state}: no sign-in button`);
+    }
+    assert.match(lines().ag.help, /older than this extension/, 'a silent server names the likely version skew');
+
+    await recheck();
+    assert.equal(lines().ag.dot, 'token-state-dot ok', 'and it recovers');
+    assert.equal($('geminiAuthRecheck').disabled, false);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: Antigravity not installed warns without a button; with Both the help says the card shows the app only', async () => {
+  const text = 'Antigravity is not installed on the computer BrowserPlug\'s server runs on.';
+  const alone = await initGeminiAuth({ geminiSource: 'antigravity' }, [
+    { success: true, data: agReading(agLeg('not_installed', { error: 'Antigravity is not installed' })) },
+  ]);
+  try {
+    const l = alone.lines();
+    assert.equal(l.ag.text, text);
+    assert.equal(l.ag.dot, 'token-state-dot warn');
+    assert.equal(l.signIn, false);
+    assert.match(l.ag.help, /^Install it there/);
+  } finally {
+    alone.window.close();
+  }
+  const withBoth = await initGeminiAuth({ geminiSource: 'both' }, [
+    { success: true, data: bothReading(appReading(), agLeg('not_installed', { error: 'Antigravity is not installed' })) },
+  ]);
+  try {
+    const l = withBoth.lines();
+    assert.equal(l.ag.text, text);
+    assert.equal(l.ag.help, 'The card shows the Gemini app only.');
+    assert.equal(l.ag.dot, 'token-state-dot warn');
+  } finally {
+    withBoth.window.close();
+  }
+});
+
+test('options: a held Antigravity reading names its time, and a service that does not answer suggests a restart', async () => {
+  const at = new Date(2026, 11, 14, 23, 31).getTime();      // another day than any run, so the date shows
+  const held = agLeg('unreadable', { ok: true, stale: true, held: true, asOf: at, plan: 'Google AI Pro',
+    error: 'Antigravity\'s local service is not answering',
+    models: { session: { percent: 40, resetsAt: null, windowSeconds: 18000, windowName: '5-hour' }, weekly: null } });
+  const { window, lines } = await initGeminiAuth({ geminiSource: 'antigravity' }, [
+    { success: true, data: agReading(held) },
+  ]);
+  try {
+    const l = lines();
+    assert.equal(l.ag.dot, 'token-state-dot bad');
+    assert.match(l.ag.help, /Restarting Antigravity usually fixes it\./);
+    assert.match(l.ag.help, /The card shows the numbers from 14 Dec 23:31\./);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: a failed read with Antigravity alone puts its one line in the Antigravity block, without a sign-in button', async () => {
+  const { window, lines } = await initGeminiAuth({ geminiSource: 'antigravity' },
+    [{ success: false, error: 'the extension did not answer' }]);
+  try {
+    const l = lines();
+    assert.equal(l.app.hidden, true);
+    assert.equal(l.ag.hidden, false);
+    assert.equal(l.ag.text, 'Could not read your Gemini usage.');
+    assert.equal(l.ag.dot, 'token-state-dot bad');
+    assert.equal(l.signIn, false, 'the app is not read: signing in to gemini.google.com would not help');
+  } finally {
+    window.close();
+  }
+});
+
+test('options: with Both the card paints an app line and an Antigravity line, and the sign-in button follows the app leg', async () => {
+  const { window, $, recheck, lines, tabsCreated } = await initGeminiAuth({ geminiSource: 'both' }, [
+    { success: true, data: bothReading(appReading(), agGood()) },
+    { success: true, data: bothReading({ ok: false, signedOut: true, error: 'not signed in to gemini.google.com' }, agGood()) },
+    { success: true, data: bothReading(appReading(), agLeg('not_running')) },
+    { success: true, data: bothReading({ ok: false, signedOut: true }, agLeg('not_running')) },
+    { success: true, data: bothReading({ ok: false, stalled: true, error: 'gemini.google.com did not answer in 15 s' },
+      agLeg('unreadable', { error: 'HTTP 500' })) },
+    { success: false, error: 'stub' },
+  ]);
+  try {
+    let l = lines();
+    assert.deepEqual([l.app.hidden, l.ag.hidden], [false, false], 'one line per leg');
+    assert.equal(l.app.text, 'Signed in to gemini.google.com in this browser (Pro plan, user@example.org)', 'round 1 wording');
+    assert.equal(l.app.dot, 'token-state-dot ok');
+    assert.equal(l.ag.text, 'Antigravity is running and signed in (Google AI Pro plan, user@example.org)');
+    assert.equal(l.ag.dot, 'token-state-dot ok');
+    assert.equal(l.signIn, false, 'both fine');
+
+    await recheck(); // app signed out, Antigravity fine
+    l = lines();
+    assert.equal(l.app.text, 'Not signed in to gemini.google.com in this browser.');
+    assert.equal(l.app.dot, 'token-state-dot warn');
+    assert.equal(l.ag.dot, 'token-state-dot ok', 'one leg failing does not colour the other');
+    assert.equal(l.signIn, true, 'the app leg asks for a sign-in');
+    $('geminiSignIn').click();
+    assert.deepEqual(tabsCreated.map((t) => t.url), ['https://gemini.google.com/']);
+
+    await recheck(); // app fine, Antigravity not running
+    l = lines();
+    assert.equal(l.app.dot, 'token-state-dot ok');
+    assert.equal(l.ag.text, 'Antigravity is not running.');
+    assert.equal(l.ag.dot, 'token-state-dot warn');
+    assert.equal(l.signIn, false);
+
+    await recheck(); // both failing
+    l = lines();
+    assert.equal(l.app.dot, 'token-state-dot warn');
+    assert.equal(l.ag.dot, 'token-state-dot warn');
+    assert.equal(l.signIn, true);
+
+    await recheck(); // app stuck, Antigravity unreadable: no sign-in for a stuck connection
+    l = lines();
+    assert.equal(l.app.text, 'gemini.google.com is not answering BrowserPlug.');
+    assert.equal(l.app.dot, 'token-state-dot bad');
+    assert.equal(l.ag.dot, 'token-state-dot bad');
+    assert.equal(l.signIn, false);
+
+    await recheck(); // no reading at all: the one failure line stays on the app line
+    l = lines();
+    assert.deepEqual([l.app.hidden, l.ag.hidden], [false, true]);
+    assert.equal(l.app.text, 'Could not read your Gemini usage.');
+    assert.equal(l.signIn, true, 'the app is on, so its sign-in button is offered as in round 1');
+  } finally {
+    window.close();
+  }
+});
+
+test('options: with the app source the card paints round 1: one app line, the Antigravity block stays hidden', async () => {
+  const { window, recheck, lines } = await initGeminiAuth({}, [
+    { success: true, data: { source: 'app', ...appReading() } },
+    { success: true, data: { source: 'app', ok: false, signedOut: true, error: 'not signed in to gemini.google.com' } },
+  ]);
+  try {
+    let l = lines();
+    assert.deepEqual([l.app.hidden, l.ag.hidden], [false, true]);
+    assert.equal(l.app.text, 'Signed in to gemini.google.com in this browser (Pro plan, user@example.org)');
+    assert.equal(l.signIn, false);
+    await recheck();
+    l = lines();
+    assert.equal(l.app.text, 'Not signed in to gemini.google.com in this browser.');
+    assert.equal(l.signIn, true);
+    assert.equal(l.ag.hidden, true);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: switching the source repaints the lines for the chosen legs while the read is under way', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let n = 0;
+  const { window, lines, $ } = await initGeminiAuth({ geminiSource: 'app' }, []);
+  try {
+    window.browser.runtime.sendMessage = async (msg) => {
+      if (!msg || msg.action !== 'getGeminiUsage') return { success: false, error: 'stub' };
+      n += 1;
+      await gate;
+      // The background answers for the source it finds in storage.sync.
+      return { success: true, data: $('geminiSource').value === 'both' ? bothReading(appReading(), agGood()) : agReading(agGood()) };
+    };
+    setSelect(window, 'geminiSource', 'both');
+    await flush();
+    let l = lines();
+    assert.equal(n, 1);
+    assert.deepEqual([l.app.hidden, l.ag.hidden], [false, false], 'both lines are up while checking');
+    assert.equal(l.ag.text, 'Checking Antigravity…');
+    assert.equal(l.app.text, 'Checking your gemini.google.com sign-in…');
+    assert.equal($('geminiAuthRecheck').disabled, true);
+    release();
+    await flush();
+    l = lines();
+    assert.equal(l.ag.dot, 'token-state-dot ok');
+    assert.equal($('geminiAuthRecheck').disabled, false);
+
+    setSelect(window, 'geminiSource', 'antigravity');
+    await flush();
+    assert.equal(lines().app.hidden, true, 'Antigravity alone hides the app line');
+  } finally {
+    window.close();
+  }
+});
+
+// --- review round 3 -------------------------------------------------------------------------
+
+test('options: a slow check for the old source never paints over the newer check', async () => {
+  // Source both, a Re-check whose answer takes a while, then the select goes to Antigravity and
+  // that check answers at once (not running). The late both-reading must not repaint the card.
+  let n = 0;
+  const { window, store } = await initOptions({
+    seed: { geminiDisplayMode: 'tab', geminiSource: 'both' },
+    sendMessage: async (msg) => {
+      if (!msg || msg.action !== 'getGeminiUsage') return { success: false, error: 'stub' };
+      n += 1;
+      if (n === 1) return { success: true, data: bothReading(appReading(), agGood()) };
+      if (n === 2) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return { success: true, data: bothReading(appReading(), agGood()) };
+      }
+      return { success: true, data: agReading(agLeg('not_running')) };
+    },
+  });
+  await flush();
+  const $ = (id) => window.document.getElementById(id);
+  try {
+    $('geminiAuthRecheck').click();
+    await flush();
+    setSelect(window, 'geminiSource', 'antigravity');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(n, 3, 'all three checks ran');
+    assert.equal(store.geminiSource, 'antigravity');
+    assert.equal($('geminiAuthApp').hidden, true, 'no app line for a source that is off');
+    assert.equal($('geminiAuthAg').hidden, false);
+    assert.equal($('geminiAgAuthText').textContent, 'Antigravity is not running.',
+      'the newer answer stands; the old both-reading did not paint over it');
+    assert.equal($('geminiAuthRecheck').disabled, false, 'Re-check is usable again');
+  } finally {
+    window.close();
+  }
+});
+
+test('options: switching Gemini to Disabled while a check is in flight cancels the repaint and re-enables Re-check', async () => {
+  let resolveSlow;
+  const { window } = await initOptions({
+    seed: { geminiDisplayMode: 'tab', geminiSource: 'both' },
+    sendMessage: async (msg) => {
+      if (!msg || msg.action !== 'getGeminiUsage') return { success: false, error: 'stub' };
+      return new Promise((resolve) => { resolveSlow = resolve; });
+    },
+  });
+  await flush();
+  const $ = (id) => window.document.getElementById(id);
+  try {
+    assert.equal($('geminiAuthRecheck').disabled, true, 'check is in flight');
+    setSelect(window, 'geminiDisplayMode', 'disabled');
+    await flush();
+    assert.equal($('geminiAuthRecheck').disabled, false, 'Re-check is usable again once Disabled');
+    assert.equal($('geminiAuthAg').hidden, true);
+    assert.match($('geminiAuthText').textContent, /Disabled/);
+
+    resolveSlow({ success: true, data: bothReading(appReading(), agGood()) });
+    await flush();
+    assert.match($('geminiAuthText').textContent, /Disabled/, 'the late check did not overwrite the Disabled line');
+    assert.equal($('geminiAuthAg').hidden, true, 'nor unhide the Antigravity line');
+    assert.equal($('geminiSignIn').hidden, true);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: switching the card to Disabled hides a visible Antigravity line', async () => {
+  const { window, $, lines } = await initGeminiAuth({ geminiSource: 'both' }, [
+    { success: true, data: bothReading(appReading(), agGood()) },
+  ]);
+  try {
+    let l = lines();
+    assert.deepEqual([l.app.hidden, l.ag.hidden], [false, false], 'a good reading shows both lines first');
+    assert.match(l.ag.text, /^Antigravity is running and signed in/);
+    setSelect(window, 'geminiDisplayMode', 'disabled');
+    await flush();
+    l = lines();
+    assert.match(l.app.text, /Disabled.*gemini\.google\.com/);
+    assert.equal(l.ag.hidden, true, 'no line may claim Antigravity is running while the card is off');
+    assert.equal($('geminiAuthApp').hidden, false);
   } finally {
     window.close();
   }
@@ -2458,7 +3162,7 @@ test('options: tabs run General, Usage, Advanced, Health; provider cards are in 
     const advanced = doc.getElementById('pane-advanced');
     assert.equal(usage.getAttribute('aria-labelledby'), 'tab-usage');
     assert.equal(doc.getElementById('tab-usage').getAttribute('aria-controls'), 'pane-usage');
-    for (const id of ['anthropicDisplayMode', 'openaiDisplayMode', 'copilotDisplayMode', 'mistralDisplayMode', 'kiloLoadDetails', 'deepseekPeakLeadMinutes']) {
+    for (const id of ['anthropicDisplayMode', 'openaiDisplayMode', 'copilotDisplayMode', 'mistralDisplayMode', 'geminiDisplayMode', 'kiloLoadDetails', 'deepseekPeakLeadMinutes']) {
       assert.ok(usage.querySelector('#' + id), id + ' is not in the Usage pane');
       assert.equal(advanced.querySelector('#' + id), null, id + ' is still in the Advanced pane');
     }
@@ -2466,4 +3170,61 @@ test('options: tabs run General, Usage, Advanced, Health; provider cards are in 
       assert.ok(advanced.querySelector('#' + id), id + ' left the Advanced pane');
     }
   } finally { window.close(); }
+});
+
+// --- round 3: Both and 30 minutes are the defaults -------------------------------------------
+
+test('options: a fresh profile shows Both and 30 minutes, with the "Query every" label saying 30', async () => {
+  const { window } = await initOptions();
+  try {
+    const $ = (id) => window.document.getElementById(id);
+    assert.equal($('geminiSource').value, 'both');
+    assert.equal($('geminiUsageRefreshMinutes').value, '30');
+    assert.match(window.document.querySelector('label[for="geminiBackgroundRefresh"]').textContent, /every 30 min/);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: switching the Gemini card from Disabled to the Usage tab with nothing stored saves source both', async () => {
+  const { window, store } = await initOptions();
+  try {
+    assert.equal('geminiSource' in store, false, 'nothing stored yet');
+    setSelect(window, 'geminiDisplayMode', 'tab');
+    await flush();
+    assert.equal(store.geminiDisplayMode, 'tab');
+    assert.equal(store.geminiSource, 'both');
+    assert.equal(store.geminiUsageRefreshMinutes, 30);
+  } finally {
+    window.close();
+  }
+});
+
+test('options: an explicitly stored Gemini source of app or antigravity is kept', async () => {
+  for (const value of ['app', 'antigravity']) {
+    const { window, store } = await initOptions({ seed: { geminiDisplayMode: 'tab', geminiSource: value } });
+    try {
+      assert.equal(window.document.getElementById('geminiSource').value, value);
+      setChecked(window, 'geminiBackgroundRefresh', true);
+      await flush();
+      assert.equal(store.geminiSource, value, `${value} survives a save`);
+    } finally {
+      window.close();
+    }
+  }
+});
+
+test('options: a Disabled Gemini card with the default Both asks nobody on load', async () => {
+  const sent = [];
+  const { window } = await initOptions({
+    seed: { geminiDisplayMode: 'disabled' },
+    sendMessage: async (msg) => { sent.push(msg && msg.action); return { success: false, error: 'stub' }; },
+  });
+  try {
+    await flush();
+    assert.equal(window.document.getElementById('geminiSource').value, 'both');
+    assert.equal(sent.includes('getGeminiUsage'), false, 'Disabled reads neither source');
+  } finally {
+    window.close();
+  }
 });

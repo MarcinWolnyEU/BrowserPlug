@@ -12,6 +12,8 @@
  *   B5  body-capture broadcasts list tabs only with all-sites access
  *   B6  calls that can hang on an ungranted site go through the guard (3 s, SITE_ACCESS_PENDING)
  *   B9  usage fetches run only for origins permissions.contains already allows
+ *   G   the Gemini arming glue (default mode, apply entry, change listener, wake, reset), and the
+ *       site gate that wraps only the Gemini-app leg, never the Antigravity one
  *   C1  a subframe typed "main_frame" does not become the tab's document in the request log
  *   C3  the viewport harness's request listeners exist only while a harness does
  *   D   a Trusted Types refusal of the main-world route is EVAL_UNAVAILABLE
@@ -232,15 +234,26 @@ function fireMessage(t, message) {
   });
 }
 
-test('B9: getClaudeUsage / getOpenAIUsage / getCopilotUsage / getMistralUsage / resolveKiloNames make no fetch for an origin that is not allowed', async () => {
+test('B9: getClaudeUsage / getOpenAIUsage / getCopilotUsage / getMistralUsage / getGeminiUsage / resolveKiloNames make no fetch for an origin that is not allowed', async () => {
   const fetches = [];
-  const t = bootPage({ allSites: false, origins: [], extra: { fetch: async (u) => { fetches.push(String(u)); throw new Error('offline'); } } });
+  const t = bootPage({ allSites: false, origins: [], extra: { AbortSignal, fetch: async (u) => { fetches.push(String(u)); throw new Error('offline'); } } });
   await t.page.run('browserplugSiteAccess.ready()');
   for (const [action, origin] of [['getClaudeUsage', 'claude.ai'], ['getOpenAIUsage', 'chatgpt.com'],
-    ['getCopilotUsage', 'github.com'], ['getMistralUsage', 'admin.mistral.ai'], ['resolveKiloNames', 'models.dev']]) {
+    ['getCopilotUsage', 'github.com'], ['getMistralUsage', 'admin.mistral.ai'], ['getGeminiUsage', 'gemini.google.com'],
+    ['resolveKiloNames', 'models.dev']]) {
     const reply = await fireMessage(t, { action, force: true, pairs: [['kilo', 'm']] });
+    const refusal = new RegExp('has not allowed BrowserPlug on https://' + origin.replace(/\./g, '\\.'));
+    if (action === 'getGeminiUsage') {
+      // The gate wraps only the app leg (gateApp), so the refusal is the leg's own failure and
+      // the message itself succeeds: that is what lets an Antigravity leg still be read.
+      assert.equal(reply.success, true, action);
+      assert.equal(reply.data.ok, false, action);
+      assert.equal(reply.data.signedOut, false, 'a refusal by the gate is not a sign-out');
+      assert.match(reply.data.error, refusal, action);
+      continue;
+    }
     assert.equal(reply.success, false, action);
-    assert.match(reply.error, new RegExp('has not allowed BrowserPlug on https://' + origin.replace(/\./g, '\\.')), action);
+    assert.match(reply.error, refusal, action);
   }
   assert.deepEqual(fetches, [], 'not one fetch was made, so no prompt was raised');
 });
@@ -268,6 +281,120 @@ test('B9: the background sampler is gated the same way (a timer must not raise a
   for (const key of ['openai', 'copilot', 'mistral']) {
     assert.match(BG_SRC, new RegExp('sample: \\(\\) => SITE\\.fetchGate\\(USAGE_ORIGINS\\.' + key));
   }
+  // Gemini is gated inside the store (gateApp), not around it: the sampler entry and the message
+  // handler are bare, or a site the user has not allowed would also block the Antigravity leg.
+  assert.match(BG_SRC, /\{ key: 'gemini', sample: \(\) => geminiUsageStore\.get\(true, \{ background: true \}\) \}/);
+  assert.match(BG_SRC, /request\.action === 'getGeminiUsage'\) \{\s*geminiUsageStore\.get\(request\.force\)/);
+  assert.doesNotMatch(BG_SRC, /fetchGate\(USAGE_ORIGINS\.gemini, \(\) => geminiUsageStore/);
+});
+
+// ---- G: Safari's own Gemini arming glue ------------------------------------------------------------
+// usage-sampler.test.mjs is not ported to Safari (parity.toml, [safari_twin_gaps]), so nothing else
+// covers the parts of Safari's background.js that are NOT behind the site gate: the default mode, the
+// sampler entry, the change listener, the reset and the wake. Each of these was a one-line break
+// that every other Safari test let through (a default of 'tab' would have contacted
+// gemini.google.com after an update).
+
+const SAFARI_POPUP_SRC = fs.readFileSync(new URL('../../extension-safari/popup/popup.js', import.meta.url), 'utf-8');
+
+test('G: Gemini ships Disabled in Safari too, the same default as the popup', async () => {
+  const t = bootPage({ allSites: true });
+  assert.equal(t.page.run('USAGE_SETTINGS_DEFAULTS.geminiDisplayMode'), 'disabled');
+  assert.equal(t.page.run('USAGE_SETTINGS_DEFAULTS.geminiBackgroundRefresh'), false);
+  assert.equal((SAFARI_POPUP_SRC.match(/geminiDisplayMode:\s*'(\w+)'/) || [])[1], 'disabled');
+  await settle();
+  assert.equal(t.page.run("usageSampler.armedPeriod('gemini')"), null, 'a clean profile arms no Gemini clock');
+});
+
+test('G: the Gemini entry is in usageSampler.apply, and a stored mode arms its clock', async () => {
+  const browser = makeSafariBrowser();
+  await browser.storage.sync.set({ geminiDisplayMode: 'tab', geminiBackgroundRefresh: true, geminiUsageRefreshMinutes: 7 });
+  const t = bootPage({ allSites: true, browser });
+  await settle();
+  assert.equal(t.page.run("usageSampler.armedPeriod('gemini')"), 7);
+});
+
+test('G: a change to the Gemini mode, box or interval reaches the sampler without a restart', async () => {
+  for (const [key, value] of [['geminiDisplayMode', 'tab'], ['geminiBackgroundRefresh', true], ['geminiUsageRefreshMinutes', 9]]) {
+    const browser = makeSafariBrowser();
+    await browser.storage.sync.set({ geminiDisplayMode: 'tab', geminiBackgroundRefresh: key === 'geminiBackgroundRefresh' ? false : true });
+    if (key === 'geminiDisplayMode') await browser.storage.sync.set({ geminiDisplayMode: 'disabled' });
+    const t = bootPage({ allSites: true, browser });
+    await settle();
+    const before = t.page.run("usageSampler.armedPeriod('gemini')");
+    // Only the changed key is in the change set, as the real event delivers it.
+    await browser.storage.sync.set({ [key]: value });
+    t.browser.storage.onChanged.fire({ [key]: { newValue: value } }, 'sync');
+    await settle();
+    const after = t.page.run("usageSampler.armedPeriod('gemini')");
+    assert.notEqual(after, before, `${key}: the listener ignored the change`);
+    assert.equal(after, key === 'geminiUsageRefreshMinutes' ? 9 : 30, key);
+  }
+});
+
+test('G: opening the popup wakes the Gemini clock, and "Reset to Defaults" clears the Gemini history', async () => {
+  const t = bootPage({ allSites: true, extra: { fetch: async () => { throw new Error('offline'); } } });
+  await settle();
+  t.page.run(`globalThis.__woke = []; const w = usageSampler.wake; usageSampler.wake = (k) => { globalThis.__woke.push(k); return w(k); };
+    globalThis.__cleared = 0; geminiUsageStore.clearHistory = () => { globalThis.__cleared += 1; };`);
+  await fireMessage(t, { action: 'getGeminiUsage', force: true });
+  assert.deepEqual(plain(t.page.run('globalThis.__woke')), ['gemini']);
+  await new Promise((resolve) => { t.browser.runtime.onMessage.fire({ type: 'resetToDefaults' }, {}, resolve); });
+  assert.equal(t.page.run('globalThis.__cleared'), 1, 'the reset left the Gemini samples and hint behind');
+});
+
+// What the server answers when Antigravity is read: the shape SPEC-2 fixes (snake_case on the wire).
+function antigravityAnswer() {
+  const w = (percent, seconds) => ({ percent, resets_at: '2099-01-01T00:00:00Z', window_seconds: seconds });
+  return { state: 'ok', stale: false, error: null, at: Date.now(), plan: 'Example plan', account: 'ab'.repeat(8),
+    label: null, models: { session: w(12, 18000), weekly: w(34, 604800) }, other: { session: null, weekly: null } };
+}
+
+test('G: the site gate is wired into the store as gateApp, and the store asks the server for Antigravity', async () => {
+  assert.match(BG_SRC, /GeminiData\.createUsageStore\(\{[^}]*readAntigravity: \(body\) => requestFromServer\('server\.get_antigravity_usage', body, 6000\)/s);
+  assert.match(BG_SRC, /GeminiData\.createUsageStore\(\{[^}]*gateApp: \(run\) => SITE\.fetchGate\(USAGE_ORIGINS\.gemini, run,/s);
+  const t = bootPage({ allSites: false, origins: [], extra: { fetch: async () => { throw new Error('offline'); } } });
+  await t.page.run('browserplugSiteAccess.ready()');
+  // The gate really is the site gate: it refuses an origin permissions.contains does not allow.
+  const refusal = await t.page.run(`SITE.fetchGate(USAGE_ORIGINS.gemini, () => 'fetched', 'Gemini usage').then(() => null, (e) => e)`);
+  assert.equal(refusal.code, 'SITE_ACCESS_ORIGIN');
+});
+
+test('G: with Antigravity selected a site the user has not allowed blocks nothing and nothing is fetched', async () => {
+  const fetches = [];
+  const browser = makeSafariBrowser();
+  await browser.storage.sync.set({ geminiSource: 'antigravity' });
+  const t = bootPage({ allSites: false, origins: [], browser, extra: { AbortSignal, fetch: async (u) => { fetches.push(String(u)); throw new Error('offline'); } } });
+  await t.page.run('browserplugSiteAccess.ready()');
+  t.page.run(`globalThis.__asked = []; requestFromServer = (action, body) => { globalThis.__asked.push([action, body]); return Promise.resolve(${JSON.stringify(antigravityAnswer())}); };`);
+  const reply = await fireMessage(t, { action: 'getGeminiUsage', force: true });
+  assert.equal(reply.success, true);
+  assert.equal(reply.data.ok, true, 'the Antigravity numbers arrive although gemini.google.com is not allowed');
+  assert.equal(reply.data.antigravity.state, 'ok');
+  assert.deepEqual(plain(t.page.run('globalThis.__asked')), [['server.get_antigravity_usage', { read: true }]]);
+  assert.deepEqual(fetches, [], 'no request went to gemini.google.com');
+});
+
+test('G: with Both, the refused app leg does not hide the Antigravity leg, and allowing the site takes effect at once', async () => {
+  const fetches = [];
+  let allowed = false;
+  const browser = makeSafariBrowser();
+  await browser.storage.sync.set({ geminiSource: 'both' });
+  const t = bootPage({ allSites: false, origins: [], browser, containsOrigin: () => allowed,
+    extra: { AbortSignal, fetch: async (u) => { fetches.push(String(u)); throw new Error('offline'); } } });
+  await t.page.run('browserplugSiteAccess.ready()');
+  t.page.run(`requestFromServer = () => Promise.resolve(${JSON.stringify(antigravityAnswer())});`);
+  const first = await fireMessage(t, { action: 'getGeminiUsage', force: true });
+  assert.equal(first.success, true);
+  assert.equal(first.data.ok, true);
+  assert.equal(first.data.app.ok, false);
+  assert.match(first.data.app.error, /has not allowed BrowserPlug on https:\/\/gemini\.google\.com/);
+  assert.equal(first.data.antigravity.ok, true);
+  assert.deepEqual(fetches, []);
+  // A refusal is not remembered: the next read (not forced) reaches the site once it is allowed.
+  allowed = true;
+  await fireMessage(t, { action: 'getGeminiUsage', force: false });
+  assert.ok(fetches.some((u) => u.startsWith('https://gemini.google.com/')), 'the allowed site is fetched: ' + fetches);
 });
 
 // ---- C1: a subframe is not the page ---------------------------------------------------------------

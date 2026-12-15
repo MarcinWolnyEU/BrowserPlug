@@ -42,6 +42,7 @@ const USAGE_PANE = readFileSync(path.join(__dirname, '../../extension-gecko/popu
 const COPILOT_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/copilot-view.js'), 'utf8');
 const ANTHROPIC_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/anthropic-view.js'), 'utf8');
 const MISTRAL_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/mistral-view.js'), 'utf8');
+const GEMINI_VIEW = readFileSync(path.join(__dirname, '../../extension-gecko/vendor/gemini-view.js'), 'utf8');
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -869,6 +870,7 @@ test('the Usage pane fetches only once its tab is showing', async () => {
     assert.ok(sent.includes('getClaudeUsage'), 'showing the tab is what triggers the fetch');
     assert.ok(!sent.includes('getOpenAIUsage'), 'OpenAI ships Disabled, and Disabled means no fetch');
     assert.ok(!sent.includes('getMistralUsage'), 'and so does Mistral');
+    assert.ok(!sent.includes('getGeminiUsage'), 'and Gemini: it ships Disabled, so no request leaves for gemini.google.com');
     const titles = [...document.querySelectorAll('#usagePane .card h2')].map(h => h.textContent);
     assert.deepEqual(titles, ['Anthropic'],
       'Disabled draws no card at all — OpenAI and DeepSeek ship Disabled, so they are simply not here');
@@ -886,7 +888,7 @@ test('the Usage pane fetches only once its tab is showing', async () => {
 test('the Usage tab disappears when every provider is turned off', async () => {
   const allOff = {
     anthropicDisplayMode: 'disabled', openaiDisplayMode: 'disabled', deepseekDisplayMode: 'disabled',
-    copilotDisplayMode: 'disabled', mistralDisplayMode: 'disabled',
+    copilotDisplayMode: 'disabled', mistralDisplayMode: 'disabled', geminiDisplayMode: 'disabled',
   };
   const { window, document } = await initPopup({
     vendors: [DEEPSEEK_VIEW, POPUP_TABS, USAGE_PANE],
@@ -1438,6 +1440,134 @@ test('Mistral alone keeps the Usage tab on the strip', async () => {
   } finally {
     window.close();
   }
+});
+
+// ---- Google Gemini: no client row, so only the Usage tab ever asks ----------
+const geminiReading = (over = {}) => ({
+  ok: true, accountId: '100000000000000000001', accountEmail: 'user@example.org', plan: 'Pro',
+  session: { percent: 12, windowName: '5-hour', resetsAt: new Date(Date.now() + 2 * 3600e3).toISOString() },
+  weekly: { percent: 3, windowName: 'weekly', resetsAt: new Date(Date.now() + 3 * 86400e3).toISOString() },
+  ...over,
+});
+
+// Answers getGeminiUsage with `data` and records every Gemini request made.
+function serveGeminiUsage(window, data) {
+  const asked = [];
+  const orig = window.browser.runtime.sendMessage;
+  window.browser.runtime.sendMessage = (msg, cb) => {
+    if (msg.action !== 'getGeminiUsage') return orig(msg, cb);
+    asked.push(!!msg.force);
+    const reply = { success: true, data };
+    if (typeof cb === 'function') cb(reply);
+    return Promise.resolve(reply);
+  };
+  return asked;
+}
+
+test('the Usage tab asks for Gemini only when it is on, and draws the card when it is', async () => {
+  const { window, document } = await initPopup({
+    vendors: [GEMINI_VIEW, POPUP_TABS, USAGE_PANE],
+    storage: { anthropicDisplayMode: 'disabled', geminiDisplayMode: 'tab' },
+    connections: { count: 1, generated_hms: '10:00:03', connections: [serverRow()], ...DEAD_FLAGS },
+  });
+  try {
+    const asked = serveGeminiUsage(window, geminiReading());
+    window.PopupTabs.show('usage');
+    await flush();
+    await flush();
+    assert.deepEqual(asked, [false], 'one cached read, not a forced one');
+    const titles = [...document.querySelectorAll('#usagePane .card h2')].map(h => h.textContent);
+    assert.deepEqual(titles, ['Google Gemini']);
+    assert.match(document.querySelector('#usagePane .meter .lbl span').textContent, /^12% · resets in [12]h \d\dm$/);
+    // The card names no account; Options does, on its sign-in line.
+    assert.doesNotMatch(document.getElementById('usagePane').textContent, /account:|user@example\.org/i);
+  } finally {
+    window.close();
+  }
+});
+
+test('a stored Gemini "client" mode acts as "tab": the card is drawn and the Usage tab asks', async () => {
+  const { window, document } = await initPopup({
+    vendors: [GEMINI_VIEW, POPUP_TABS, USAGE_PANE],
+    storage: { anthropicDisplayMode: 'disabled', geminiDisplayMode: 'client' },
+    connections: { count: 1, generated_hms: '10:00:03', connections: [serverRow()], ...DEAD_FLAGS },
+  });
+  try {
+    const asked = serveGeminiUsage(window, geminiReading());
+    window.PopupTabs.show('usage');
+    await flush();
+    await flush();
+    assert.deepEqual(asked, [false]);
+    assert.deepEqual([...document.querySelectorAll('#usagePane .card h2')].map(h => h.textContent), ['Google Gemini']);
+  } finally {
+    window.close();
+  }
+});
+
+test('a Disabled Gemini is never asked for from the Usage tab, whatever else is on', async () => {
+  // The Options card promises that Disabled stops the gemini.google.com requests. The
+  // Usage tab polls every 2 s while it is open, so a guard that went missing would show
+  // up as a request on every tick.
+  const { window, document } = await initPopup({
+    vendors: [GEMINI_VIEW, DEEPSEEK_VIEW, POPUP_TABS, USAGE_PANE],
+    storage: { anthropicDisplayMode: 'disabled', geminiDisplayMode: 'disabled', deepseekDisplayMode: 'tab' },
+    connections: { count: 1, generated_hms: '10:00:03', connections: [serverRow()], ...DEAD_FLAGS },
+  });
+  try {
+    const asked = serveGeminiUsage(window, geminiReading());
+    window.PopupTabs.show('usage');
+    await flush();
+    await flush();
+    await window.updateUsagePane();
+    assert.deepEqual(asked, [], 'a Disabled panel contacts nobody');
+    const titles = [...document.querySelectorAll('#usagePane .card h2')].map(h => h.textContent);
+    assert.deepEqual(titles, ['DeepSeek'], 'the tab is open and populated, just not by Gemini');
+  } finally {
+    window.close();
+  }
+});
+
+test('Gemini draws nothing on a client row and asks nobody from the connection list', async () => {
+  // The server names no Google client, so there is no row bar to feed: updateConnections
+  // must not poll Gemini even in a mode that says "client".
+  const { window, document } = await initPopup({
+    vendors: [GEMINI_VIEW],
+    storage: { geminiDisplayMode: 'client' },
+    connections: { count: 2, generated_hms: '10:00:03', connections: [serverRow(), clientRow()], ...DEAD_FLAGS },
+  });
+  try {
+    const asked = serveGeminiUsage(window, geminiReading());
+    await window.updateConnections();
+    assert.deepEqual(asked, []);
+    assert.ok(!hasBar(document.querySelectorAll('#connList li')[1]));
+  } finally {
+    window.close();
+  }
+});
+
+test('Gemini alone keeps the Usage tab on the strip', async () => {
+  const off = {
+    anthropicDisplayMode: 'disabled', openaiDisplayMode: 'disabled', deepseekDisplayMode: 'disabled',
+    copilotDisplayMode: 'disabled', mistralDisplayMode: 'disabled',
+  };
+  const { window, document } = await initPopup({
+    vendors: [GEMINI_VIEW, POPUP_TABS, USAGE_PANE],
+    storage: { hostname: 'localhost', port: 8772, ...off, geminiDisplayMode: 'tab' },
+  });
+  try {
+    const tab = document.querySelector('.tabs [role="tab"][data-tab="usage"]');
+    assert.equal(tab.hidden, false, 'a provider is on, so the tab stays');
+  } finally {
+    window.close();
+  }
+});
+
+test('the popup loads vendor/gemini-view.js before the Usage pane, and its mode default is Disabled', () => {
+  const html = POPUP_HTML;
+  const g = html.indexOf('<script src="../vendor/gemini-view.js"></script>');
+  assert.ok(g > 0, 'popup.html loads the Gemini view');
+  assert.ok(g < html.indexOf('<script src="usage-pane.js">'), 'before the pane that reads GeminiView');
+  assert.match(POPUP_JS, /geminiDisplayMode:\s*'disabled'/);
 });
 
 test('the vendor rides the row tooltip and the copied block', async () => {

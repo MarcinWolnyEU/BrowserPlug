@@ -274,3 +274,139 @@ test('peakInfo: end boundary is off-peak (half-open); one second before start no
   const beforeStart = AU.peakInfo(new Date('2026-07-02T11:59:59Z'), 0);
   assert.equal(beforeStart.inPeak, false);
 });
+
+// usage-chart.js options (no dedicated chart test file exists; this file already loads the chart).
+function loadChart() {
+  const dom = new JSDOM('<!doctype html><body></body>');
+  const g = dom.window;
+  g.globalThis = g;
+  // eslint-disable-next-line no-new-func
+  new Function('window', 'document', 'globalThis', CHART_SRC)(g, g.document, g);
+  return g.UsageChart;
+}
+
+const H = 3600e3;
+function fourWindows(now) {
+  return {
+    sessionWindow: { start: now - H, end: now + 4 * H },
+    history: [{ t: now - 60e3, session: 5 }],
+    weekly: { percent: 1 },
+    weeklyWindow: { start: now - 24 * H, end: now + 144 * H },
+    weeklyHistory: [{ t: now - 60e3, weekly: 2 }],
+    monthlyWindow: { start: now - 2 * H, end: now + 3 * H },
+    monthlyHistory: [{ t: now - 60e3, monthly: 3 }],
+    completionsWindow: { start: now - 48 * H, end: now + 120 * H },
+    completionsHistory: [{ t: now - 60e3, completions: 4 }],
+  };
+}
+const legendOf = (el) => [...el.firstChild.children].slice(1).map(s => s.textContent);
+const TIME = /^\d{1,2}:\d{2}/;
+const DAY = /^\w{3} \d{1,2}:\d{2}/;
+
+test('usage-chart: defaults keep the legend names and axis formats of every existing call shape', () => withFakeNow('2026-07-02T14:00:00Z', () => {
+  const UC = loadChart();
+  const u = fourWindows(Date.now());
+  const el = UC.build(u, { session: true, weekly: true, monthly: true, completions: true });
+  assert.deepEqual(legendOf(el), ['● Session', '● Weekly', '● Monthly', '● Code completions']);
+  const axes = [...el.querySelectorAll('.usage-axis')];
+  assert.equal(axes.length, 4);
+  // The monthly and completions slots keep "D Mon HH:MM" (what dayMonthHhmm printed before the options).
+  const dm = (t) => `${new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' })} ${new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  assert.equal(axes[2].firstChild.textContent, dm(u.monthlyWindow.start));
+  assert.equal(axes[3].lastChild.textContent, dm(u.completionsWindow.end));
+  // An unknown axis name falls back to the same default.
+  const odd = UC.build(u, { monthly: true, monthlyAxis: 'nope' });
+  assert.equal(odd.querySelector('.usage-axis').firstChild.textContent, dm(u.monthlyWindow.start));
+}));
+
+test('usage-chart: sessionLabel and weeklyLabel rename the legend entries only', () => withFakeNow('2026-07-02T14:00:00Z', () => {
+  const UC = loadChart();
+  const el = UC.build(fourWindows(Date.now()), { session: true, weekly: true, sessionLabel: 'Gemini app 5-hour', weeklyLabel: 'Gemini app weekly' });
+  assert.deepEqual(legendOf(el), ['● Gemini app 5-hour', '● Gemini app weekly']);
+  const axes = [...el.querySelectorAll('.usage-axis')];
+  assert.match(axes[0].firstChild.textContent, TIME);
+  assert.match(axes[1].firstChild.textContent, DAY);
+}));
+
+test('usage-chart: monthlyAxis and completionsAxis pick the axis row format', () => withFakeNow('2026-07-02T14:00:00Z', () => {
+  const UC = loadChart();
+  const u = fourWindows(Date.now());
+  const t = UC.build(u, { monthly: true, completions: true, monthlyAxis: 'time', completionsAxis: 'day' });
+  const axes = [...t.querySelectorAll('.usage-axis')];
+  assert.match(axes[0].firstChild.textContent, TIME);
+  assert.doesNotMatch(axes[0].firstChild.textContent, /[A-Za-z]/, 'time: HH:MM only');
+  assert.match(axes[1].firstChild.textContent, DAY);
+  const d = UC.build(u, { monthly: true, monthlyAxis: 'day' });
+  assert.match(d.querySelector('.usage-axis').lastChild.textContent, DAY);
+}));
+
+test('usage-chart: four series with four windows give four axis rows, four legend entries, time for 5-hour and day for weekly', () => withFakeNow('2026-07-02T14:00:00Z', () => {
+  const UC = loadChart();
+  const el = UC.build(fourWindows(Date.now()), {
+    session: true, weekly: true, monthly: true, completions: true,
+    sessionLabel: 'Gemini app 5-hour', weeklyLabel: 'Gemini app weekly',
+    monthlyLabel: 'Antigravity 5-hour', monthlyAxis: 'time',
+    completionsLabel: 'Antigravity weekly', completionsAxis: 'day',
+  });
+  assert.deepEqual(legendOf(el), ['● Gemini app 5-hour', '● Gemini app weekly', '● Antigravity 5-hour', '● Antigravity weekly']);
+  assert.equal(el.querySelectorAll('polyline').length, 4);
+  const axes = [...el.querySelectorAll('.usage-axis')];
+  assert.equal(axes.length, 4, 'one axis row per distinct window');
+  assert.match(axes[2].firstChild.textContent, TIME, 'the Antigravity 5-hour row reads as a time');
+  assert.doesNotMatch(axes[2].firstChild.textContent, /[A-Za-z]/);
+  assert.match(axes[3].firstChild.textContent, DAY, 'the Antigravity weekly row reads as a day');
+  assert.equal(el.querySelectorAll('svg line[stroke-dasharray="2 2"]').length, 4, 'a now marker per running window');
+}));
+
+// ---- usage-chart.js legend groups (SPEC-3 section 3) ----------------------------------------
+
+test('usage-chart groups: a name prints once before the first entry of its run, plain text, no dot', () => withFakeNow('2026-07-02T14:00:00Z', () => {
+  const UC = loadChart();
+  const el = UC.build(fourWindows(Date.now()), {
+    session: true, weekly: true, monthly: true, completions: true,
+    sessionLabel: '5-hour', sessionGroup: 'Gemini', weeklyLabel: 'Weekly', weeklyGroup: 'Gemini',
+    monthlyLabel: '5-hour', monthlyAxis: 'time', monthlyGroup: 'Antigravity',
+    completionsLabel: 'Weekly', completionsAxis: 'day', completionsGroup: 'Antigravity',
+  });
+  const head = el.firstChild;
+  assert.equal(head.textContent, 'Usage since reset' + 'Gemini● 5-hour● Weekly' + 'Antigravity● 5-hour● Weekly');
+  const boxes = [...head.querySelectorAll('.usage-legend-group')];
+  assert.equal(boxes.length, 2);
+  assert.deepEqual(boxes.map(b => b.children.length), [3, 3], 'the name and ALL its entries share one box, so a break falls only between groups');
+  assert.match(boxes[0].style.cssText, /nowrap/);
+  assert.equal(boxes[0].firstChild.textContent, 'Gemini');
+  assert.doesNotMatch(boxes[0].firstChild.textContent, /●/);
+  assert.doesNotMatch(boxes[0].firstChild.style.color, /^#/, 'the name is not a line colour');
+  assert.equal(head.children.length, 1 + 2, 'title and two group boxes, no loose entries');
+  assert.deepEqual([...boxes[1].children].map(c => c.textContent), ['Antigravity', '\u25cf 5-hour', '\u25cf Weekly']);
+  assert.match(head.style.cssText, /gap:\s*2px 8px/, 'wrapped rows of a grouped legend sit close');
+  assert.equal(head.querySelectorAll('polyline').length, 0);
+}));
+
+test('usage-chart groups: a group with no entries prints nothing; a lone group still prints its name', () => withFakeNow('2026-07-02T14:00:00Z', () => {
+  const UC = loadChart();
+  const el = UC.build(fourWindows(Date.now()), {
+    session: true, weekly: false, sessionLabel: '5-hour', sessionGroup: 'Gemini', weeklyGroup: 'Gemini',
+    monthlyGroup: 'Antigravity',
+  });
+  assert.equal(el.firstChild.textContent, 'Usage since reset' + 'Gemini● 5-hour');
+}));
+
+test('usage-chart groups: no group option leaves the legend markup byte for byte as before', () => withFakeNow('2026-07-02T14:00:00Z', () => {
+  const UC = loadChart();
+  const u = fourWindows(Date.now());
+  const shapes = [
+    { session: true, weekly: true },                                               // Anthropic, OpenAI
+    { session: true, weekly: true, monthly: true, completions: true },             // Copilot
+    { monthly: true, monthlyLabel: 'Budget', completions: true, completionsLabel: 'API' },  // Mistral
+    { session: true, weekly: true, monthly: true, completions: true, sessionLabel: 'A', weeklyLabel: 'B' },
+  ];
+  for (const o of shapes) {
+    const plain = UC.build(u, o).firstChild.outerHTML;
+    const withEmpty = UC.build(u, { ...o, sessionGroup: '', weeklyGroup: undefined, monthlyGroup: null, completionsGroup: '' }).firstChild.outerHTML;
+    assert.equal(withEmpty, plain);
+    assert.doesNotMatch(plain, /usage-legend-group/);
+    const spans = [...UC.build(u, o).firstChild.children];
+    assert.ok(spans.every(c => c.children.length === 0), 'every legend child is a flat span');
+  }
+}));

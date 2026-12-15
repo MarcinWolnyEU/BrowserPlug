@@ -96,7 +96,7 @@ for (const tree of [GECKO, CHROMIUM]) {
         `"Reset to Defaults" in ${tree} does not clear ${store}'s history`);
       assert.ok(settings.includes(`${store}.setRefreshMinutes(`),
         `${store} never gets its refresh rate in ${tree}'s provider usage settings`);
-      assert.ok(settings.includes(`${store}.get(true)`),
+      assert.ok(new RegExp(`${store}\\.get\\(true[,)]`).test(settings),
         `${store} has no background clock entry in ${tree}'s provider usage settings`);
     }
     assert.equal(new Set(actions).size, actions.length, 'two stores answer one message');
@@ -112,5 +112,35 @@ for (const tree of [GECKO, CHROMIUM]) {
         assert.ok(answered.has(action), `${rel} sends ${action}, which ${tree}/background.js does not answer`);
       }
     }
+  });
+}
+
+// ---- Google Gemini: the Antigravity leg and the sampler's mark ---------------------------------
+// The store tests inject their own readAntigravity and the server tests call handle_message
+// directly, so a typo in the wire name, a dropped body or a wrong timeout in the real construction
+// left every suite green while the leg answered `server_no_answer` against a current server.
+
+// The Antigravity request's wire name, read from the server's own request table.
+const SERVER_ACTIONS = [...read('server/rpc/ws_rpc.py')
+  .matchAll(/^\s*'(server\.get_antigravity_usage)':\s*self\._action_get_antigravity_usage,/gm)].map((m) => m[1]);
+
+test('the server answers exactly one Antigravity request, and its name is the one the store is wired to', () => {
+  assert.deepEqual(SERVER_ACTIONS, ['server.get_antigravity_usage']);
+});
+
+for (const tree of [GECKO, CHROMIUM]) {
+  test(`${tree}: the Gemini store asks the server for Antigravity with the wire name, the body and 6 s`, () => {
+    const bg = read(`${tree}/background.js`);
+    const built = slice(bg, 'const geminiUsageStore = GeminiData.createUsageStore({', '\n});');
+    const name = SERVER_ACTIONS[0];
+    assert.ok(built.includes(`readAntigravity: (body) => requestFromServer('${name}', body, 6000),`),
+      `${tree}: readAntigravity is not wired to ${name} with the body and the 6 s timeout`);
+    assert.doesNotMatch(built, /getSource|gateApp/, 'the store reads its own source setting');
+  });
+
+  test(`${tree}: the sampler marks its Gemini read as the background's`, () => {
+    const bg = read(`${tree}/background.js`);
+    assert.ok(bg.includes("{ key: 'gemini', sample: () => geminiUsageStore.get(true, { background: true }) },"),
+      `${tree}: the Gemini sampler entry must pass { background: true }, or a signed-out app is read at full rate with Both`);
   });
 }

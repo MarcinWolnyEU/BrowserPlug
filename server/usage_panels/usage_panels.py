@@ -11,13 +11,16 @@ poll and `record_switch()` keeps the last value it sent, in `config.json` under
 `usage_panels`, so it outlives a restart. GET /health, `server_info` and every other
 server-side caller read that value; before the popup has ever said, the default is on.
 With several browsers the last poll wins.
+
+`antigravity()` is the separate, per-request case: the Google Gemini card's Antigravity
+source (`antigravity_data`). It has no stored switch; the request itself must say `read: true`.
 """
 import logging
 import threading
 
 from browserplug_shared import config_store
 
-from server.usage_panels import copilot_data, kilocode_data, pi_data
+from server.usage_panels import antigravity_data, copilot_data, kilocode_data, pi_data
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +120,31 @@ def snapshot(rows, allowed=True):
         if row.get("kind") == "mcp_client":
             row.update(detect(row.get("friendly"), row.get("pid")))
     return rows
+
+
+def antigravity(read):
+    """The Antigravity reading for one request. Only a literal True consents; anything else
+    touches nothing and drops what was cached. Never waits (a first call answers pending)."""
+    if read is not True:
+        return antigravity_data.not_selected()
+    try:
+        return antigravity_data.lookup()
+    except Exception as e:
+        _warn_once("Antigravity", type(e).__name__)
+        return antigravity_data.failed()
+
+
+async def antigravity_async(read):
+    """`antigravity()` for the event loop's wire handler: the same answer, but a refresh the
+    request had to queue is awaited (without blocking the loop, for about a second and a half)
+    so the answer reflects it. See antigravity_data.lookup_waiting."""
+    if read is not True:
+        return antigravity_data.not_selected()
+    try:
+        return await antigravity_data.lookup_waiting()
+    except Exception as e:
+        _warn_once("Antigravity", type(e).__name__)
+        return antigravity_data.failed()
 
 
 def _reset():

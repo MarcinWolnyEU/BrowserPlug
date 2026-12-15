@@ -2026,6 +2026,74 @@
                 </div>
 
 
+                <!-- Google Gemini (gemini.google.com 5-hour and weekly usage limits) -->
+                <div class="card">
+                    <div class="card-head">
+                        <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                        </svg>
+                        <h2>Google Gemini sessions</h2>
+                    </div>
+                    <p class="card-desc">
+                        Your <strong>5-hour</strong> and <strong>weekly</strong> Gemini usage limits and your plan
+                        name, read from <code>gemini.google.com</code> (with this browser's cookies), from
+                        Antigravity (through the BrowserPlug server), or from both. Gemini has no client row, so
+                        this shows on the Usage tab only.
+                    </p>
+
+                    <div class="field token-state" id="geminiAuth">
+                        <div id="geminiAuthApp">
+                            <div class="token-state-line">
+                                <span class="token-state-dot" id="geminiAuthDot"></span>
+                                <span id="geminiAuthText">Checking your gemini.google.com sign-in…</span>
+                            </div>
+                            <div class="help-text" id="geminiAuthHelp"></div>
+                        </div>
+                        <div id="geminiAuthAg" hidden>
+                            <div class="token-state-line">
+                                <span class="token-state-dot" id="geminiAgAuthDot"></span>
+                                <span id="geminiAgAuthText">Checking Antigravity…</span>
+                            </div>
+                            <div class="help-text" id="geminiAgAuthHelp"></div>
+                        </div>
+                        <div class="btn-row">
+                            <button type="button" id="geminiAuthRecheck" class="btn btn-ghost btn-sm">Re-check</button>
+                            <button type="button" id="geminiSignIn" class="btn btn-ghost btn-sm" hidden>Open gemini.google.com to sign in</button>
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="geminiDisplayMode">Google Gemini usage display</label>
+                        <select id="geminiDisplayMode">
+                            <option value="disabled">Disabled</option>
+                            <option value="tab">Visible only in Usage tab</option>
+                        </select>
+                        <div class="help-text">Ships disabled. Switching the card on reads both the Gemini app and Antigravity unless you pick another source below. Disabled reads neither: it stops the gemini.google.com requests and the Antigravity ones. Only pressing Re-check on a Disabled card reads once anyway. With several Google accounts signed in to this browser, BrowserPlug reads the account it found with a Gemini plan and names it on this card. A free account is checked again for a paid one every 6 hours.</div>
+                    </div>
+
+                    <div class="field">
+                        <label for="geminiSource">Usage source</label>
+                        <select id="geminiSource">
+                            <option value="app">Gemini app</option>
+                            <option value="antigravity">Antigravity</option>
+                            <option value="both" selected>Both</option>
+                        </select>
+                        <div class="help-text">Antigravity is read by the BrowserPlug server from the Antigravity app running on the same computer as the server, through Antigravity's own local interface. Both is the default; pick Gemini app to skip Antigravity. Nothing is read while the card is Disabled, except once when you press Re-check.</div>
+                    </div>
+
+                    <div class="field">
+                        <label class="checkbox-label" for="geminiBackgroundRefresh">
+                            <input type="checkbox" id="geminiBackgroundRefresh">
+                            <span>Query every <span data-refresh-minutes-of="geminiUsageRefreshMinutes">30</span> min in background to update the usage progress bar</span>
+                        </label>
+                    </div>
+
+                    <div class="field">
+                        <label for="geminiUsageRefreshMinutes">Session usage refresh rate (minutes)</label>
+                        <input type="number" id="geminiUsageRefreshMinutes" value="30" min="1" max="60">
+                    </div>
+                </div>
+
                 <!-- OpenAI sessions (chatgpt.com usage windows; ChatGPT + Codex share them) -->
                 <div class="card">
                     <div class="card-head">
@@ -2479,6 +2547,7 @@
     <script src="vendor/anthropic-view.js"></script>
     <script src="vendor/copilot-view.js"></script>
     <script src="vendor/mistral-view.js"></script>
+    <script src="vendor/gemini-view.js"></script>
     <script src="version-skew.js"></script>
     <script src="body-censor.js"></script>
     <script src="censor-panel.js"></script>

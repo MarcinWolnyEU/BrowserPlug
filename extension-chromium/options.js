@@ -87,6 +87,11 @@ document.addEventListener('DOMContentLoaded', async function() {
             refreshProviderAuthIfOn(id);
         });
     }
+    // The source is saved BEFORE the check: the background reads it from storage.sync.
+    document.getElementById('geminiSource').addEventListener('change', async () => {
+        await saveProviderSettings();
+        refreshProviderAuthIfOn('geminiDisplayMode');
+    });
     document.getElementById('anthropicPeakLeadMinutes').addEventListener('change', saveProviderSettings);
     document.getElementById('anthropicUsageRefreshMinutes').addEventListener('change', saveProviderSettings);
     document.getElementById('anthropicShowWeekly').addEventListener('change', saveProviderSettings);
@@ -99,8 +104,11 @@ document.addEventListener('DOMContentLoaded', async function() {
     for (const id of ['mistralBackgroundRefresh', 'mistralUsageRefreshMinutes']) {
         document.getElementById(id).addEventListener('change', saveProviderSettings);
     }
+    for (const id of ['geminiBackgroundRefresh', 'geminiUsageRefreshMinutes']) {
+        document.getElementById(id).addEventListener('change', saveProviderSettings);
+    }
     for (const id of ['anthropicUsageRefreshMinutes', 'openaiUsageRefreshMinutes', 'copilotUsageRefreshMinutes',
-                      'mistralUsageRefreshMinutes']) {
+                      'mistralUsageRefreshMinutes', 'geminiUsageRefreshMinutes']) {
         document.getElementById(id).addEventListener('input', syncRefreshLabels);
     }
 
@@ -127,6 +135,12 @@ document.addEventListener('DOMContentLoaded', async function() {
         browser.tabs.create({ url: 'https://chat.mistral.ai/' });
     });
     refreshProviderAuthIfOn('mistralDisplayMode');
+    // gemini.google.com sign-in state for the Google Gemini card (see refreshGeminiAuth)
+    document.getElementById('geminiAuthRecheck').addEventListener('click', refreshGeminiAuth);
+    document.getElementById('geminiSignIn').addEventListener('click', () => {
+        browser.tabs.create({ url: 'https://gemini.google.com/' });
+    });
+    refreshProviderAuthIfOn('geminiDisplayMode');
     document.getElementById('openaiSignIn').addEventListener('click', () => {
         browser.tabs.create({ url: 'https://chatgpt.com/' });
     });
@@ -954,6 +968,11 @@ async function loadSettings() {
             mistralDisplayMode: PROVIDER_MODE_DEFAULTS.mistralDisplayMode,
             mistralUsageRefreshMinutes: 5,
             mistralBackgroundRefresh: false,
+            // Provider-specific (Google Gemini 5-hour and weekly limits; off by default)
+            geminiDisplayMode: PROVIDER_MODE_DEFAULTS.geminiDisplayMode,
+            geminiSource: 'both',
+            geminiUsageRefreshMinutes: 30,
+            geminiBackgroundRefresh: false,
             // Provider-specific (DeepSeek price clock)
             deepseekDisplayMode: PROVIDER_MODE_DEFAULTS.deepseekDisplayMode,
             deepseekPeakLeadMinutes: 0,
@@ -1001,6 +1020,10 @@ async function loadSettings() {
         setProviderMode('mistralDisplayMode', result.mistralDisplayMode);
         document.getElementById('mistralUsageRefreshMinutes').value = result.mistralUsageRefreshMinutes;
         document.getElementById('mistralBackgroundRefresh').checked = result.mistralBackgroundRefresh;
+        setProviderMode('geminiDisplayMode', result.geminiDisplayMode);
+        setGeminiSource(result.geminiSource);
+        document.getElementById('geminiUsageRefreshMinutes').value = result.geminiUsageRefreshMinutes;
+        document.getElementById('geminiBackgroundRefresh').checked = result.geminiBackgroundRefresh;
         syncRefreshLabels();
         setProviderMode('deepseekDisplayMode', result.deepseekDisplayMode);
         document.getElementById('deepseekPeakLeadMinutes').value = result.deepseekPeakLeadMinutes;
@@ -1232,9 +1255,15 @@ async function saveKiloSettings() {
 // Where each provider's indicator is allowed to appear: nowhere (and, for a provider
 // that fetches, no fetch either); on the popup's Usage tab only; or on the Usage tab and
 // on the row of every connected client of that kind. Same three on every card, so no
-// card needs its own explanation. Whether anything is fetched with the popup closed is a
+// card needs its own explanation (Google Gemini is the exception, see PROVIDER_TAB_ONLY).
+// Whether anything is fetched with the popup closed is a
 // separate checkbox (<provider>BackgroundRefresh), not a fourth mode.
 const PROVIDER_DISPLAY_MODES = ['disabled', 'tab', 'client'];
+
+// Cards whose select has no "client" option: the server names no client of that kind, so
+// a row bar would never draw. A stored 'client' (hand-edited profile, newer build) is
+// shown as the Usage-tab option, which is what the popup does with it.
+const PROVIDER_TAB_ONLY = ['geminiDisplayMode'];
 
 // The mode each card ships with. popup.js keeps the same table and falls back to it for a
 // value it does not know, so both pages draw such a card the same way. OpenAI ships off:
@@ -1246,6 +1275,7 @@ const PROVIDER_MODE_DEFAULTS = {
     openaiDisplayMode: 'disabled',
     copilotDisplayMode: 'client',
     mistralDisplayMode: 'disabled',
+    geminiDisplayMode: 'disabled',
     deepseekDisplayMode: 'disabled',
 };
 
@@ -1258,19 +1288,36 @@ const PROVIDER_SUB_FIELDS = {
     openaiDisplayMode: ['openaiBackgroundRefresh', 'openaiUsageRefreshMinutes', 'openaiShowWeekly'],
     copilotDisplayMode: ['copilotBackgroundRefresh', 'copilotUsageRefreshMinutes', 'copilotShowCompletions'],
     mistralDisplayMode: ['mistralBackgroundRefresh', 'mistralUsageRefreshMinutes'],
+    geminiDisplayMode: ['geminiSource', 'geminiBackgroundRefresh', 'geminiUsageRefreshMinutes'],
     deepseekDisplayMode: ['deepseekPeakLeadMinutes'],
 };
 
 // The "Query every N min" checkbox quotes the refresh-rate field below it. It follows
-// every keystroke and shows the value a save would store (clamped to 1-60, 5 when
-// blank), not the raw text in the box.
+// every keystroke and shows the value a save would store (clamped to 1-60, each field's
+// default when blank), not the raw text in the box.
 function syncRefreshLabels() {
     for (const span of document.querySelectorAll('[data-refresh-minutes-of]')) {
         const input = document.getElementById(span.dataset.refreshMinutesOf);
         if (!input) continue;
         const v = parseInt(input.value, 10);
-        span.textContent = String(isNaN(v) ? 5 : Math.min(60, Math.max(1, v)));
+        const def = parseInt(input.defaultValue, 10) || 5;
+        span.textContent = String(isNaN(v) ? def : Math.min(60, Math.max(1, v)));
     }
+}
+
+// Where the Google Gemini card reads its numbers: the Gemini web app (ships so), the
+// Antigravity IDE through the server, or both (ships so). Not a display mode, so not in
+// PROVIDER_DISPLAY_MODES; an unknown stored value reads as both, like the background.
+const GEMINI_SOURCES = ['app', 'antigravity', 'both'];
+
+function setGeminiSource(value) {
+    const el = document.getElementById('geminiSource');
+    if (el) el.value = GEMINI_SOURCES.includes(value) ? value : 'both';
+}
+
+function geminiSource() {
+    const el = document.getElementById('geminiSource');
+    return el && GEMINI_SOURCES.includes(el.value) ? el.value : 'both';
 }
 
 // A stored value from a newer build (or a hand-edited profile) must not leave the
@@ -1279,6 +1326,7 @@ function syncRefreshLabels() {
 function setProviderMode(id, value) {
     const el = document.getElementById(id);
     if (!el) return;
+    if (value === 'client' && PROVIDER_TAB_ONLY.includes(id)) value = 'tab';
     el.value = PROVIDER_DISPLAY_MODES.includes(value) ? value : (PROVIDER_MODE_DEFAULTS[id] || 'disabled');
 }
 
@@ -1297,6 +1345,15 @@ const PROVIDER_AUTH_CHECKS = {
     openaiDisplayMode: { prefix: 'openai', site: 'chatgpt.com', check: () => refreshOpenAIAuth() },
     copilotDisplayMode: { prefix: 'copilot', site: 'github.com', check: () => refreshCopilotAuth() },
     mistralDisplayMode: { prefix: 'mistral', site: 'chat.mistral.ai', check: () => refreshMistralAuth() },
+    geminiDisplayMode: { prefix: 'gemini', site: 'gemini.google.com', check: () => refreshGeminiAuth(),
+                         recheckHelp: 'Re-check asks anyway. It reads the selected source: Both (the default) means '
+                             + 'gemini.google.com and Antigravity.',
+                         disabled: () => {
+                             geminiAuthSeq += 1;
+                             const recheck = document.getElementById('geminiAuthRecheck');
+                             if (recheck) recheck.disabled = false;
+                             showGeminiAuthLines(true, false);
+                         } },
 };
 
 function refreshProviderAuthIfOn(modeId) {
@@ -1313,8 +1370,9 @@ function refreshProviderAuthIfOn(modeId) {
     if (!dot || !text) return;
     dot.className = 'token-state-dot';
     text.textContent = `Not checked: this card is Disabled, so nothing is sent to ${card.site}.`;
-    if (help) help.textContent = 'Re-check asks anyway.';
+    if (help) help.textContent = card.recheckHelp || 'Re-check asks anyway.';
     if (signIn) signIn.hidden = true;
+    if (card.disabled) card.disabled();
 }
 
 function syncProviderSubState() {
@@ -1354,6 +1412,8 @@ async function saveProviderSettings() {
     const copilotBackgroundRefresh = document.getElementById('copilotBackgroundRefresh').checked;
     const mistralUsageRefreshMinutes = clampInt('mistralUsageRefreshMinutes', 5, 1, 60);
     const mistralBackgroundRefresh = document.getElementById('mistralBackgroundRefresh').checked;
+    const geminiUsageRefreshMinutes = clampInt('geminiUsageRefreshMinutes', 30, 1, 60);
+    const geminiBackgroundRefresh = document.getElementById('geminiBackgroundRefresh').checked;
     const deepseekPeakLeadMinutes = clampInt('deepseekPeakLeadMinutes', 0, 0, 240);
     syncRefreshLabels();
     try {
@@ -1375,6 +1435,10 @@ async function saveProviderSettings() {
             mistralDisplayMode: providerMode('mistralDisplayMode'),
             mistralUsageRefreshMinutes,
             mistralBackgroundRefresh,
+            geminiDisplayMode: providerMode('geminiDisplayMode'),
+            geminiSource: geminiSource(),
+            geminiUsageRefreshMinutes,
+            geminiBackgroundRefresh,
             deepseekDisplayMode: providerMode('deepseekDisplayMode'),
             deepseekPeakLeadMinutes
         });
@@ -1556,6 +1620,81 @@ async function refreshMistralAuth() {
     text.textContent = s.text;
     help.textContent = s.help;
     signIn.hidden = !s.signIn;
+}
+
+// The Google Gemini card's sign-in lines, one per source leg. The wording lives in
+// GeminiView.authState (vendor/gemini-view.js, unit-tested there); this only asks the
+// background for one forced read and paints the answer. The app line is the card's
+// original one (ids geminiAuth*); Antigravity has its own (geminiAgAuth*).
+function showGeminiAuthLines(app, antigravity) {
+    document.getElementById('geminiAuthApp').hidden = !app;
+    document.getElementById('geminiAuthAg').hidden = !antigravity;
+}
+
+// The newest check wins: a both-source read can take seconds (15 s when gemini.google.com
+// stalls), long enough to switch the source and start a second check that answers first. The
+// slow one must not paint over it with lines for a source that is no longer selected.
+let geminiAuthSeq = 0;
+
+async function refreshGeminiAuth() {
+    const dot = document.getElementById('geminiAuthDot');
+    const text = document.getElementById('geminiAuthText');
+    const help = document.getElementById('geminiAuthHelp');
+    const agDot = document.getElementById('geminiAgAuthDot');
+    const agText = document.getElementById('geminiAgAuthText');
+    const agHelp = document.getElementById('geminiAgAuthHelp');
+    const signIn = document.getElementById('geminiSignIn');
+    const recheck = document.getElementById('geminiAuthRecheck');
+    const GV = globalThis.GeminiView;
+    if (!dot || !text || !help || !GV || !GV.authState) return;
+
+    const source = geminiSource();
+    const appOn = source !== 'antigravity';
+    const agOn = source !== 'app';
+    const mine = ++geminiAuthSeq;
+    showGeminiAuthLines(appOn, agOn);
+    dot.className = 'token-state-dot';
+    text.textContent = 'Checking your gemini.google.com sign-in…';
+    help.textContent = '';
+    agDot.className = 'token-state-dot';
+    agText.textContent = 'Checking Antigravity…';
+    agHelp.textContent = '';
+    signIn.hidden = true;
+    recheck.disabled = true;
+
+    let data = null;
+    let failure = null;
+    try {
+        const r = await browser.runtime.sendMessage({ action: 'getGeminiUsage', force: true });
+        if (r && r.success) data = r.data;
+        else failure = (r && r.error) || 'the extension did not answer';
+    } catch (error) {
+        failure = error.message || String(error);
+    }
+    if (mine !== geminiAuthSeq) return;   // a newer check owns the lines and the button now
+    recheck.disabled = false;
+
+    const paint = (d, t, h, leg) => {
+        d.className = `token-state-dot ${leg.tone}`;
+        t.textContent = leg.text;
+        h.textContent = leg.help;
+    };
+    const s = GV.authState(data, failure);
+    const legs = Array.isArray(s.legs) ? s.legs : null;
+    if (legs) {
+        const appLeg = legs.find((l) => l.key === 'app');
+        const agLeg = legs.find((l) => l.key === 'antigravity');
+        showGeminiAuthLines(!!appLeg, !!agLeg);
+        if (appLeg) paint(dot, text, help, appLeg);
+        if (agLeg) paint(agDot, agText, agHelp, agLeg);
+        signIn.hidden = !(appLeg && s.signIn);
+    } else {
+        // A failed read has no legs: the one line goes where the chosen source shows it.
+        showGeminiAuthLines(appOn, !appOn);
+        if (appOn) paint(dot, text, help, s);
+        else paint(agDot, agText, agHelp, s);
+        signIn.hidden = !(appOn && s.signIn);
+    }
 }
 
 // The OpenAI counterpart of refreshAnthropicAuth, and the same reasoning: signed out,

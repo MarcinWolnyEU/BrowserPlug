@@ -275,7 +275,26 @@
     .meter .fill.peak { background: #e67e22; }
     .usage-note { font-size: 12px; color: var(--text-muted); margin: 4px 0 0; }
     .usage-note a { color: var(--accent-text); }
+    .usage-sub { font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--text-muted); margin: 10px 0 0; }
     .usage-chart { margin-top: 8px; }
+    /* Gemini with both sources: two columns of meters (Antigravity left, the app right). minmax(0,
+       1fr) lets a column shrink below its text; the label and figure never wrap, so a row is
+       always one line over one track. A split track is one bar cut in half, like the client
+       row's 5-hour over weekly. */
+    .usage-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 14px; align-items: start; }
+    .usage-col { min-width: 0; }
+    .usage-col .usage-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .usage-col .meter .lbl { white-space: nowrap; }
+    .usage-col .meter .lbl span { overflow: hidden; text-overflow: ellipsis; }
+    /* A held Antigravity reading (the last one, while it cannot be read). Dim, not faint: the figures
+       and the "as of" heading must stay legible on both themes. */
+    .usage-dim { opacity: .65; }
+    .meter .track.split { position: relative; }
+    .meter .track.split .fill { position: absolute; left: 0; height: 4px; border-radius: 0; }
+    .meter .track.split .fill.top { top: 0; }
+    .meter .track.split .fill.bot { bottom: 0; }
+    .meter .track.split .fill.dim:not(.hot) { opacity: .5; }
+    .meter .track.split .sep { position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: var(--card-bg); opacity: .7; }
 
     /* ---- Footer: the ws:// the background is actually dialing (its live CONFIG, via
        the getConnectionStatus reply; storage is only a fallback), plus a flag when a
@@ -467,6 +486,7 @@
   <script src="../vendor/openai-view.js"></script>
   <script src="../vendor/copilot-view.js"></script>
   <script src="../vendor/mistral-view.js"></script>
+  <script src="../vendor/gemini-view.js"></script>
   <!-- The tab strip and the Usage pane each self-register on globalThis; popup.js
        calls them and carries on without them if either is missing. -->
   <script src="popup-tabs.js"></script>

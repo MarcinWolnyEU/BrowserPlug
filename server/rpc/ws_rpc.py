@@ -77,6 +77,7 @@ class WsRpc:
             'server.get_default_browser': self._action_get_default_browser,
             'server.set_default_browser': self._action_set_default_browser,
             'server.get_connections': self._action_get_connections,
+            'server.get_antigravity_usage': self._action_get_antigravity_usage,
         }
 
     async def handle_message(self, message: str, websocket=None):
@@ -279,6 +280,19 @@ class WsRpc:
             "action": "server.set_default_browser",
             "data": ({"ok": False, "error": error} if error
                      else dict(payload, ok=True)),
+        }, browser=browser)
+
+    async def _action_get_antigravity_usage(self, data, browser, message_id):
+        # The Google Gemini card's Antigravity source. Consent is the request's own
+        # `read: true` and is never stored; usage_panels answers from memory at once
+        # (no connection report, no waiting on this loop).
+        payload = data.get('data')
+        read = payload.get('read') is True if isinstance(payload, dict) else False
+        await self._h.send({
+            "id": message_id,
+            "type": "response",
+            "action": "server.get_antigravity_usage",
+            "data": await usage_panels.antigravity_async(read),
         }, browser=browser)
 
     async def _action_get_connections(self, data, browser, message_id):

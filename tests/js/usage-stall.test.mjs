@@ -1,4 +1,4 @@
-// A usage read that gets no answer: the four stores' request timeout and how each view
+// A usage read that gets no answer: every usage store's request timeout and how each view
 // words it.
 //
 // Every store gives a request REQUEST_TIMEOUT_MS (15 s) through AbortSignal.timeout, because
@@ -43,6 +43,7 @@ const STORES = [
   { file: 'openai-data.js', name: 'OpenAIData', host: 'chatgpt.com' },
   { file: 'copilot-data.js', name: 'CopilotData', host: 'github.com' },
   { file: 'mistral-data.js', name: 'MistralData', host: 'admin.mistral.ai' },
+  { file: 'gemini-data.js', name: 'GeminiData', host: 'gemini.google.com' },
 ];
 
 for (const { file, name, host } of STORES) {
@@ -67,7 +68,8 @@ for (const { file, name, host } of STORES) {
   for (const [label, make] of [['TimeoutError', timeoutError], ['AbortError', abortError]]) {
     test(`${name}: headers that arrive with a body that ${label}s are stalled, not signed out`, async () => {
       const M = loadStore(file, name, async () => ({
-        ok: true, status: 200, json: () => Promise.reject(make()),
+        // json() for the JSON stores, text() for Gemini, whose usage page is HTML.
+        ok: true, status: 200, json: () => Promise.reject(make()), text: () => Promise.reject(make()),
       }));
       const r = await M.createUsageStore({}).get(true);
       assert.equal(r.ok, false);
@@ -113,6 +115,7 @@ function loadView(file, name) {
 for (const { file, name, host, what } of [
   { file: 'copilot-view.js', name: 'CopilotView', host: 'github.com', what: 'Copilot quota' },
   { file: 'mistral-view.js', name: 'MistralView', host: 'admin.mistral.ai', what: 'Mistral usage' },
+  { file: 'gemini-view.js', name: 'GeminiView', host: 'gemini.google.com', what: 'Gemini usage' },
 ]) {
   test(`${name}.authState: no answer is a stuck connection, with no sign-in button`, () => {
     const V = loadView(file, name);

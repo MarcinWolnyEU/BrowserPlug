@@ -3,16 +3,20 @@
  * Copyright 2026 Marcin Wolny
  * Licensed under the MIT License - see LICENSE file for details
  *
- * One card per provider (Anthropic, OpenAI, GitHub Copilot, Mistral AI, DeepSeek), each
+ * One card per provider (Anthropic, Google Gemini, OpenAI, GitHub Copilot, Mistral AI,
+ * DeepSeek, in that order), each
  * with the whole width the 38px bars on the client rows never had: a meter per window
  * with its reset time, the peak-hours clock, and Anthropic's usage-since-reset chart.
  * Every number comes from the provider's own view module (anthropic-view.js,
- * openai-view.js, copilot-view.js, mistral-view.js, deepseek-view.js), the same code that
- * draws the row bars, so the two places cannot disagree.
+ * openai-view.js, copilot-view.js, mistral-view.js, gemini-view.js, deepseek-view.js), the
+ * same code that draws the row bars, so the two places cannot disagree. Gemini has no row
+ * bar (the server names no Google client); its card is the only place it shows, and it
+ * paints GeminiView.cardModel(usage) as it is: which meters, notes and sections it has
+ * (the Gemini app, Antigravity, or both) is decided there, not here.
  *
  * A card says something in every state it is DRAWN in — a pane the user opened on
  * purpose cannot show an empty box. Two things draw no card: a provider turned off, and
- * an OpenAI, Copilot or Mistral account this browser is signed out of. A signed-out Anthropic card
+ * an OpenAI, Copilot, Mistral or Gemini account this browser is signed out of. A signed-out Anthropic card
  * keeps only the peak-hours clock, which is local math and needs no account. Copilot on a
  * different GitHub account than the editor draws a card without numbers (they would be
  * someone else's) that says which account to switch to. In 'tab' mode nothing on the
@@ -37,7 +41,8 @@
 
   // fmtLeft from any loaded view; they all carry the same copy.
   function fmtLeft(ms) {
-    const V = view('AnthropicView') || view('OpenAIView') || view('DeepSeekView');
+    const V = view('AnthropicView') || view('OpenAIView') || view('DeepSeekView')
+      || view('GeminiView');
     if (V && V.fmtLeft) return V.fmtLeft(ms);
     return `${Math.max(0, Math.round(ms / 60000))}m`;
   }
@@ -339,6 +344,114 @@
     return c;
   }
 
+  // ---- Google Gemini ---------------------------------------------------------------
+  // The card is GeminiView.cardModel(usage) painted as it comes: a pill, then per section
+  // an optional small heading, its meters and its notes, then the chart. It names no account:
+  // the Options sign-in line does.
+  // With source Both and numbers on both legs the model carries `columns`: Antigravity left,
+  // the Gemini app right, painted above the sections' notes.
+  // The model knows the source (the Gemini app, Antigravity, or both), the pane does not.
+  // With several Google accounts in the browser the store picks one, so the app's section
+  // names it on Options: the numbers are that account's.
+
+  // A note whose `link` names a word inside its text: that word becomes the anchor. The
+  // last occurrence, because an error text above it may mention the host too.
+  function modelNote(n) {
+    const p = note(n.link ? '' : n.text);
+    if (!n.link) return p;
+    const i = n.text.lastIndexOf(n.link.label);
+    if (i < 0) { p.textContent = n.text; return p; }
+    p.appendChild(document.createTextNode(n.text.slice(0, i)));
+    const a = el('a', null, n.link.label);
+    a.href = n.link.href;
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    p.appendChild(a);
+    p.appendChild(document.createTextNode(n.text.slice(i + n.link.label.length)));
+    return p;
+  }
+
+  // One bar cut in half, top pool over bottom pool, as the client row cuts 5-hour over weekly
+  // (makeUsageBar's showWeekly). Both halves always exist, so a redraw only resizes them;
+  // an unknown pool is a 0-width half. The bottom half is the same colour, dimmed.
+  function splitMeter(r) {
+    const m = el('div', 'meter');
+    m.title = r.title;
+    const lbl = el('div', 'lbl');
+    lbl.appendChild(el('b', null, r.label));
+    lbl.appendChild(el('span', null, r.text));
+    const track = el('div', 'track split');
+    r.halves.forEach((h, i) => {
+      const fill = el('div', `fill ${i ? 'bot' : 'top'}${h.dim ? ' dim' : ''}${h.hot ? ' hot' : ''}`);
+      fill.style.width = `${clampPct(h.percent)}%`;
+      if (!h.hot && h.slot) fill.style.background = windowColor(h.slot);
+      track.appendChild(fill);
+    });
+    track.appendChild(el('div', 'sep'));
+    m.appendChild(lbl);
+    m.appendChild(track);
+    return m;
+  }
+
+  // The two columns of source Both (GeminiView.cardModel's `columns`), side by side.
+  function columnsBlock(columns) {
+    const grid = el('div', 'usage-cols');
+    for (const col of columns) {
+      // A held reading (the last one, while Antigravity cannot be read) is dimmed; its heading
+      // carries "as of" and the tooltip says why.
+      const d = el('div', col.dim ? 'usage-col usage-dim' : 'usage-col');
+      const head = el('p', 'usage-sub', col.heading);
+      if (col.title) head.title = col.title;
+      d.appendChild(head);
+      for (const r of col.rows) {
+        if (r.kind === 'split') { d.appendChild(splitMeter(r)); continue; }
+        const m = meter(r.label, r.percent, r.text, r.hot ? 'hot' : '', r.slot ? windowColor(r.slot) : '');
+        m.title = r.title;
+        d.appendChild(m);
+      }
+      grid.appendChild(d);
+    }
+    return grid;
+  }
+
+  function geminiCard(s) {
+    const GV = view('GeminiView');
+    if (!GV || !GV.cardModel) return MISSING;
+    const usage = s.usage;
+    const model = GV.cardModel(usage);
+    if (model.hidden) return null;
+    const c = card('Google Gemini', model.pill);
+    // With columns the sections give up their headings and meters (the columns draw those);
+    // their notes still follow, full width.
+    const cols = model.columns;
+    if (cols) {
+      c.appendChild(columnsBlock(cols));
+    }
+    for (const sec of model.sections) {
+      if (!cols) {
+        // A held section is dimmed as a whole (heading and meters); the tooltip says why.
+        const box = sec.dim ? el('div', 'usage-dim') : c;
+        if (sec.heading) {
+          const head = el('p', 'usage-sub', sec.heading);
+          if (sec.title) head.title = sec.title;
+          box.appendChild(head);
+        }
+        for (const m of sec.meters) {
+          box.appendChild(meter(m.label, m.percent, m.window && m.window.reset ? '0% \u00b7 reset' : windowRight(m.window),
+            heat(m.percent), m.slot ? windowColor(m.slot) : ''));
+        }
+        if (box !== c) c.appendChild(box);
+      }
+      for (const n of sec.notes) c.appendChild(modelNote(n));
+    }
+    const chart = model.chart && GV.buildUsageChart ? GV.buildUsageChart(usage) : null;
+    if (chart) {
+      chart.classList.add('usage-chart');
+      c.appendChild(chart);
+    }
+    return c;
+  }
+
   // ---- DeepSeek -----------------------------------------------------------------
   function deepseekCard(s) {
     const DV = view('DeepSeekView');
@@ -363,12 +476,12 @@
   }
 
   const BUILDERS = {
-    anthropic: anthropicCard, openai: openaiCard, copilot: copilotCard, mistral: mistralCard,
-    deepseek: deepseekCard,
+    anthropic: anthropicCard, gemini: geminiCard, openai: openaiCard, copilot: copilotCard,
+    mistral: mistralCard, deepseek: deepseekCard,
   };
   const NAMES = {
-    anthropic: 'Anthropic', openai: 'OpenAI', copilot: 'GitHub Copilot', mistral: 'Mistral AI',
-    deepseek: 'DeepSeek',
+    anthropic: 'Anthropic', gemini: 'Google Gemini', openai: 'OpenAI', copilot: 'GitHub Copilot',
+    mistral: 'Mistral AI', deepseek: 'DeepSeek',
   };
 
   // ---- targeted update ----------------------------------------------------------
@@ -412,7 +525,7 @@
    * @param {HTMLElement} host
    * @param {object} state  { anthropic: {mode, usage, opts}, openai: {mode, usage, opts},
    *                          copilot: {mode, usage, opts, rows}, mistral: {mode, usage},
-   *                          deepseek: {mode, opts} };
+   *                          gemini: {mode, usage}, deepseek: {mode, opts} };
    *                          a missing provider, and one turned off, both draw no card.
    */
   function render(host, state) {

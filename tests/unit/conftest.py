@@ -64,3 +64,16 @@ def no_background_scans(monkeypatch):
     handle_scan._reset()
     yield
     handle_scan._reset()
+
+
+@pytest.fixture(autouse=True)
+def no_antigravity_worker(monkeypatch):
+    """The Antigravity reading is refreshed by one daemon worker thread that touches the
+    home folder and loopback. A unit test must not start it (the queue just fills and the
+    lookup answers `pending`), and a cache or back-off one test leaves must not reach the
+    next."""
+    from server.usage_panels import antigravity_data
+    monkeypatch.setattr(antigravity_data, "_ensure_worker", lambda: None)
+    antigravity_data._reset()
+    yield
+    antigravity_data._reset()

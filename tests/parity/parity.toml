@@ -65,6 +65,8 @@ files = [
   "vendor/copilot-view.js",
   "vendor/mistral-data.js",
   "vendor/mistral-view.js",
+  "vendor/gemini-data.js",
+  "vendor/gemini-view.js",
   "vendor/kilocode-modelnames-data.js",
   "vendor/usage-sampler.js",
 ]
@@ -178,6 +180,8 @@ floor = 17
 "copilot-data.test.mjs"             = { scope = "shared" }
 "mistral-view.test.mjs"             = { scope = "shared" }
 "mistral-data.test.mjs"             = { scope = "shared" }
+"gemini-view.test.mjs"              = { scope = "shared" }
+"gemini-data.test.mjs"              = { scope = "shared" }
 "kilocode-modelnames-data.test.mjs" = { scope = "shared" }
 "options.test.mjs"                  = { scope = "shared" }
 "body-censor.test.mjs"              = { scope = "shared", note = "the SHARED body-censor.js behind Options > General > Captured bodies: key masking per body shape (JSON walk, form, multipart, text fallback), the custom-pattern rules, the backtracking heuristic and the result marker. Drives the shared file directly, so one run covers both trees." }
@@ -212,7 +216,7 @@ floor = 17
 "count-delta.test.mjs"              = { scope = "shared", note = "quantitative content delta, PAGE half: element-node counting in the click observer, inspect(count:) and the nodesAtStart/nodesAtEnd carrier on every invoke result. Drives the SHARED automation.js under jsdom (plus the counted-load-more fixture), so one run covers both trees." }
 "shadow.test.mjs"                   = { scope = "shared", note = "shadow DOM reach in the SHARED automation.js: snapshot (all modes), every act action by ref, selector fallback into roots, closed roots through Firefox's openOrClosedShadowRoot and Chromium's chrome.dom, and each walk limit (depth, roots, scan, records, closed) read back by name. Drives the shared file under jsdom, so one run covers both trees." }
 "form-state.test.mjs"               = { scope = "shared", note = "isEnabled through a disabled fieldset (:disabled) and the readonly refusal in fill. Drives the SHARED automation.js under jsdom, so one run covers both trees." }
-"usage-stall.test.mjs"              = { scope = "shared", note = "the four usage stores' request timeout (a signal on every request, no answer and a body that never comes both stalled, a cut-off body never read as signed out) through a fake global fetch, and the Copilot and Mistral authState stalled branch. Drives the SHARED vendor files under jsdom, so one run covers both trees." }
+"usage-stall.test.mjs"              = { scope = "shared", note = "every usage store's request timeout (a signal on every request, no answer and a body that never comes both stalled, a cut-off body never read as signed out) through a fake global fetch, and the Copilot, Mistral and Gemini authState stalled branch. Drives the SHARED vendor files under jsdom, so one run covers both trees." }
 "actdelta.test.mjs"                 = { scope = "twin", note = "quantitative content delta, BACKGROUND half: the before/after pairing, the quiescence poll that outlives the network-quiet settle, actZipCounts/actEffect, and the delta on a TIMED-OUT step. Reuses the existing act-deadline slice anchors." }
 "pageread.test.mjs"                 = { scope = "twin", note ="content.read window: the offset clamp, the max_chars=0 length probe, docMetrics, and the extraction cache (invalidation, no observer during an extraction, the inert-script rule). Slices runContentRead by anchor and drives the REAL driver — the gecko copy evals the code string it builds, the chromium copy invokes the func it passes." }
 "navdiag.test.mjs"                  = { scope = "twin", note ="mainFrameOutcome + navUrlBefore: main-document HTTP status, redirect stitching under BOTH redirect models, the sub-resource guard, and the pre-navigation url. Inherited the redirect/mainReq cases that observability.test.mjs used to slice out of the middle of the navigate case body." }
@@ -284,7 +288,7 @@ floor = 17
 [safari_twin_gaps]
 # gecko twin-scoped tests with NO safari twin yet, each with the reason. A row leaves this list the
 # day its twin lands in tests/js-safari/ and [js_tests.safari].
-"usage-sampler.test.mjs" = "not ported yet: it slices the provider-usage-settings block of background.js by five anchors and Safari's copy lacks 'const PROVIDER_MODE_DEFAULTS = {'; the sampler itself (vendor/usage-sampler.js) is shared and covered by the gecko run. The arming glue in Safari's background.js is untested."
+"usage-sampler.test.mjs" = "not ported yet: it slices the provider-usage-settings block of background.js by five anchors and Safari's copy lacks 'const PROVIDER_MODE_DEFAULTS = {'; the sampler itself (vendor/usage-sampler.js) is shared and covered by the gecko run. The arming glue in Safari's background.js is untested, except Gemini's (page-guards.test.mjs, group G)."
 "viewports-glue.test.mjs" = "not ported yet: Safari's viewports glue is gecko's page protocol with a captureVisibleTab capture, so neither the gecko test (captureTab model, 33 of 106 cases fail against the Safari tree) nor the chromium twin (viewportReady, pass packing) fits, and the 1,750-line stub world has to be reworked. Untested: viewports.capture and the router lines on Safari."
 
 [js_floors]

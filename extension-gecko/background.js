@@ -1461,6 +1461,15 @@ const copilotUsageStore = CopilotData.createUsageStore({ local: browser.storage.
 // plan name from admin.mistral.ai, and the account id from auth.mistral.ai, three calls on
 // this browser's cookies.
 const mistralUsageStore = MistralData.createUsageStore({ local: browser.storage.local });
+// The same, for Google Gemini (vendor/gemini-data.js): one page, gemini.google.com/u/N/usage,
+// on this browser's cookies. Which of the signed-in Google accounts is read is found by the
+// store, not set in Options. Options also picks the source (`geminiSource`, read by the store
+// itself): the Gemini app, Antigravity, or both. Antigravity is read by the BrowserPlug server
+// on the computer it runs on, never by the extension, so the store asks it through this socket.
+const geminiUsageStore = GeminiData.createUsageStore({
+  local: browser.storage.local,
+  readAntigravity: (body) => requestFromServer('server.get_antigravity_usage', body, 6000),
+});
 // Kilo provider/model NAME resolver (models.dev), with a persistent storage.local
 // cache; see vendor/kilocode-modelnames-data.js. The popup asks via resolveKiloNames.
 const kiloNameResolver = KiloModelNames.createResolver({ local: browser.storage.local });
@@ -1479,17 +1488,18 @@ const usageSampler = UsageSampler.createSampler({
     { key: 'openai', sample: () => openaiUsageStore.get(true) },
     { key: 'copilot', sample: () => copilotUsageStore.get(true) },
     { key: 'mistral', sample: () => mistralUsageStore.get(true) },
+    { key: 'gemini', sample: () => geminiUsageStore.get(true, { background: true }) },
   ],
   storage: browser.storage.local,   // the sampler's back-off for a signed-out provider
   onError: (e) => console.warn('Usage sample failed:', (e && e.message) || e),
 });
 const USAGE_SETTINGS_DEFAULTS = {
   anthropicUsageRefreshMinutes: 5, openaiUsageRefreshMinutes: 5, copilotUsageRefreshMinutes: 5,
-  mistralUsageRefreshMinutes: 5,
+  mistralUsageRefreshMinutes: 5, geminiUsageRefreshMinutes: 30,
   anthropicDisplayMode: 'client', openaiDisplayMode: 'disabled', copilotDisplayMode: 'client',
-  mistralDisplayMode: 'disabled',
+  mistralDisplayMode: 'disabled', geminiDisplayMode: 'disabled',
   anthropicBackgroundRefresh: false, openaiBackgroundRefresh: false, copilotBackgroundRefresh: false,
-  mistralBackgroundRefresh: false,
+  mistralBackgroundRefresh: false, geminiBackgroundRefresh: false,
 };
 async function applyUsageSettings() {
   let s = USAGE_SETTINGS_DEFAULTS;
@@ -1500,6 +1510,7 @@ async function applyUsageSettings() {
   openaiUsageStore.setRefreshMinutes(s.openaiUsageRefreshMinutes);
   copilotUsageStore.setRefreshMinutes(s.copilotUsageRefreshMinutes);
   mistralUsageStore.setRefreshMinutes(s.mistralUsageRefreshMinutes);
+  geminiUsageStore.setRefreshMinutes(s.geminiUsageRefreshMinutes);
   await usageSampler.apply({
     anthropic: { mode: s.anthropicDisplayMode, backgroundRefresh: s.anthropicBackgroundRefresh,
                  refreshMinutes: s.anthropicUsageRefreshMinutes },
@@ -1509,6 +1520,8 @@ async function applyUsageSettings() {
                refreshMinutes: s.copilotUsageRefreshMinutes },
     mistral: { mode: s.mistralDisplayMode, backgroundRefresh: s.mistralBackgroundRefresh,
                refreshMinutes: s.mistralUsageRefreshMinutes },
+    gemini: { mode: s.geminiDisplayMode, backgroundRefresh: s.geminiBackgroundRefresh,
+              refreshMinutes: s.geminiUsageRefreshMinutes },
   });
 }
 applyUsageSettings();
@@ -1518,8 +1531,10 @@ browser.storage.onChanged.addListener((changes, area) => {
       || changes.copilotUsageRefreshMinutes || changes.mistralUsageRefreshMinutes
       || changes.anthropicDisplayMode || changes.openaiDisplayMode || changes.copilotDisplayMode
       || changes.mistralDisplayMode
+      || changes.geminiUsageRefreshMinutes || changes.geminiDisplayMode
       || changes.anthropicBackgroundRefresh || changes.openaiBackgroundRefresh
-      || changes.copilotBackgroundRefresh || changes.mistralBackgroundRefresh) applyUsageSettings();
+      || changes.copilotBackgroundRefresh || changes.mistralBackgroundRefresh
+      || changes.geminiBackgroundRefresh) applyUsageSettings();
 });
 // ---- end provider usage settings -------------------------------------------
 
@@ -1594,6 +1609,7 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     try { openaiUsageStore.clearHistory(); } catch (e) {}
     try { copilotUsageStore.clearHistory(); } catch (e) {}
     try { mistralUsageStore.clearHistory(); } catch (e) {}
+    try { geminiUsageStore.clearHistory(); } catch (e) {}
     try { kiloNameResolver.clear(); } catch (e) {}
     sendResponse({ success: true });
     return true;
@@ -1719,6 +1735,14 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .then(data => sendResponse({ success: true, data }))
       .catch(err => sendResponse({ success: false, error: err.message }));
     usageSampler.wake('mistral');   // somebody is looking: a signed-out back-off ends
+    return true; // async response
+  }
+
+  if (request.action === 'getGeminiUsage') {
+    geminiUsageStore.get(request.force)
+      .then(data => sendResponse({ success: true, data }))
+      .catch(err => sendResponse({ success: false, error: err.message }));
+    usageSampler.wake('gemini');   // somebody is looking: a signed-out back-off ends
     return true; // async response
   }
 

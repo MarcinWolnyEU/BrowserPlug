@@ -325,6 +325,10 @@ const PROVIDER_MODE_DEFAULTS = {
   // Mistral ships off, like OpenAI: it needs a signed-in chat.mistral.ai profile, and an
   // update must not start contacting a third-party site on its own.
   mistralDisplayMode: 'disabled',
+  // Gemini ships off for the same reason: it reads gemini.google.com with the user's Google
+  // session. It has no 'client' row (the server names no Google client); a stored 'client'
+  // acts as 'tab', because everything here tests only !== 'disabled'.
+  geminiDisplayMode: 'disabled',
 };
 
 // The modes in effect at the last render, for the right-click "Copy connection info"
@@ -367,6 +371,10 @@ async function readProviderSettings() {
       mode: modeOf(s.mistralDisplayMode, 'mistralDisplayMode'),
       opts: {},
     },
+    gemini: {
+      mode: modeOf(s.geminiDisplayMode, 'geminiDisplayMode'),
+      opts: {},
+    },
   };
 }
 
@@ -380,7 +388,7 @@ async function applyUsageTabVisibility(prov) {
   const tabs = globalThis.PopupTabs;
   if (!tabs || !tabs.setVisible) return;
   const p = prov || await readProviderSettings();
-  tabs.setVisible('usage', ['anthropic', 'openai', 'copilot', 'mistral', 'deepseek']
+  tabs.setVisible('usage', ['anthropic', 'openai', 'copilot', 'mistral', 'gemini', 'deepseek']
     .some(k => p[k] && p[k].mode !== 'disabled'));
 }
 
@@ -436,14 +444,17 @@ async function updateUsagePane() {
     openai: { ...prov.openai, usage: null },
     copilot: { ...prov.copilot, usage: null, rows: lastCopilotRows },
     mistral: { ...prov.mistral, usage: null },
+    gemini: { ...prov.gemini, usage: null },
     deepseek: prov.deepseek,
   };
   // The reads are independent; a slow provider must not hold up the others.
-  [state.anthropic.usage, state.openai.usage, state.copilot.usage, state.mistral.usage] = await Promise.all([
+  [state.anthropic.usage, state.openai.usage, state.copilot.usage, state.mistral.usage,
+    state.gemini.usage] = await Promise.all([
     state.anthropic.mode !== 'disabled' ? askBackground('getClaudeUsage') : null,
     state.openai.mode !== 'disabled' ? askBackground('getOpenAIUsage') : null,
     state.copilot.mode !== 'disabled' ? readCopilotUsage() : null,
     state.mistral.mode !== 'disabled' ? askBackground('getMistralUsage') : null,
+    state.gemini.mode !== 'disabled' ? askBackground('getGeminiUsage') : null,
   ]);
   usagePane.render(host, state);
 }

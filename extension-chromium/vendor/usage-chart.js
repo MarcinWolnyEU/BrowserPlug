@@ -49,6 +49,11 @@
 
   const dayMonthHhmm = (t) => `${new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' })} ${hhmm(t)}`;
 
+  // Axis label formats a caller can pick for the monthly and completions slots (an
+  // Antigravity 5-hour line rides the monthly slot and needs HH:MM, its weekly one Day HH:MM).
+  const AXIS_FMT = { time: hhmm, day: dayHhmm, date: dayMonthHhmm };
+  const axisFmt = (name) => AXIS_FMT[name] || dayMonthHhmm;
+
   const usable = (win) => !!win && win.end > win.start;
 
   // A window that is not running now (the session ended and no new one has started, or the
@@ -64,38 +69,45 @@
   }
 
   // One line of the plot and its axis: `sel` is the history field, `fmt` the axis label.
-  function seriesOf(name, win, hist, sel, color, fmt) {
-    return { name, win, hist, sel, color, fmt };
+  function seriesOf(name, win, hist, sel, color, fmt, group) {
+    return { name, win, hist, sel, color, fmt, group: group || '' };
   }
 
   /**
    * @param {object} usage  a store's reading: history/sessionWindow, weeklyHistory/weeklyWindow,
    *        monthlyHistory/monthlyWindow, completionsHistory/completionsWindow
    * @param {{session?: boolean, weekly?: boolean, monthly?: boolean, monthlyLabel?: string,
-   *        completions?: boolean, completionsLabel?: string}} o  which lines (`monthlyLabel`
+   *        completions?: boolean, completionsLabel?: string, sessionLabel?: string,
+   *        weeklyLabel?: string, monthlyAxis?: 'time'|'day'|'date',
+   *        completionsAxis?: 'time'|'day'|'date', sessionGroup?: string, weeklyGroup?: string,
+   *        monthlyGroup?: string, completionsGroup?: string}} o  which lines (`monthlyLabel`
    *        names the monthly one, which is whichever quota the provider charts, and
-   *        `completionsLabel` the teal one, default "Code completions"); the weekly one also
-   *        needs `usage.weekly`, and any is skipped while it has no window yet
+   *        `completionsLabel` the teal one, default "Code completions"; `sessionLabel` and
+   *        `weeklyLabel` rename the blue and green ones, default "Session" and "Weekly";
+   *        `monthlyAxis` / `completionsAxis` pick that slot's axis label format, default
+   *        'date'; a `...Group` name is printed once before the first of consecutive legend
+   *        entries that share it, so entries can be labelled "5-hour" under "Gemini"); the weekly one also needs `usage.weekly`, and any is skipped while it
+   *        has no window yet
    */
   function build(usage, o) {
     o = o || {};
     const all = [];
     if (o.session) {
-      all.push(seriesOf('Session', usage && usage.sessionWindow,
-        (usage && Array.isArray(usage.history)) ? usage.history : [], 'session', SESSION_COLOR, hhmm));
+      all.push(seriesOf(o.sessionLabel || 'Session', usage && usage.sessionWindow,
+        (usage && Array.isArray(usage.history)) ? usage.history : [], 'session', SESSION_COLOR, hhmm, o.sessionGroup));
     }
     if (o.weekly && usage && usage.weekly) {
-      all.push(seriesOf('Weekly', usage.weeklyWindow,
-        Array.isArray(usage.weeklyHistory) ? usage.weeklyHistory : [], 'weekly', WEEKLY_COLOR, dayHhmm));
+      all.push(seriesOf(o.weeklyLabel || 'Weekly', usage.weeklyWindow,
+        Array.isArray(usage.weeklyHistory) ? usage.weeklyHistory : [], 'weekly', WEEKLY_COLOR, dayHhmm, o.weeklyGroup));
     }
     if (o.monthly && usage) {
       all.push(seriesOf(o.monthlyLabel || 'Monthly', usage.monthlyWindow,
-        Array.isArray(usage.monthlyHistory) ? usage.monthlyHistory : [], 'monthly', MONTHLY_COLOR, dayMonthHhmm));
+        Array.isArray(usage.monthlyHistory) ? usage.monthlyHistory : [], 'monthly', MONTHLY_COLOR, axisFmt(o.monthlyAxis), o.monthlyGroup));
     }
     if (o.completions && usage) {
       all.push(seriesOf(o.completionsLabel || 'Code completions', usage.completionsWindow,
         Array.isArray(usage.completionsHistory) ? usage.completionsHistory : [], 'completions', COMPLETIONS_COLOR,
-        dayMonthHhmm));
+        axisFmt(o.completionsAxis), o.completionsGroup));
     }
     const series = all.filter(s => usable(s.win));
     // One axis row (and one "now" marker) per distinct window; the first line to claim it
@@ -114,7 +126,26 @@
     const head = document.createElement('div');
     head.style.cssText = 'font-size:10px; color:var(--text-muted, #666); margin-bottom:3px; display:flex; gap:8px; flex-wrap:wrap;';
     head.appendChild(span('Usage since reset'));
-    for (const s of all) head.appendChild(span(`● ${s.name}`, `color:${s.color}; font-weight:600;`));
+    // Consecutive entries of one group print its name once, in the text colour with no dot.
+    // The name and ALL its entries share one nowrap box, so a break can only fall between
+    // groups at any text size. Wrapped rows of a grouped legend sit closer than the 8px column gap.
+    let lastGroup = '';
+    let box = null;
+    for (const s of all) {
+      const entry = span(`\u25cf ${s.name}`, `color:${s.color}; font-weight:600;`);
+      if (s.group && s.group !== lastGroup) {
+        box = document.createElement('span');
+        box.className = 'usage-legend-group';
+        box.style.cssText = 'display:inline-flex; gap:8px; white-space:nowrap;';
+        const name = span(s.group, 'color:var(--text, #222); font-weight:600; margin-right:-4px;');
+        box.appendChild(name);
+        box.appendChild(entry);
+        head.appendChild(box);
+      } else if (s.group && box) box.appendChild(entry);
+      else head.appendChild(entry);
+      lastGroup = s.group;
+    }
+    if (box) head.style.gap = '2px 8px';
     wrap.appendChild(head);
 
     if (!series.length) {

@@ -22,7 +22,7 @@
     "<all_urls>"
   ],
   "background": {
-    "scripts": ["config.js", "vendor/period-history.js", "vendor/anthropic-data.js", "vendor/openai-data.js", "vendor/copilot-data.js", "vendor/mistral-data.js", "vendor/kilocode-modelnames-data.js", "vendor/usage-sampler.js", "toolbar-icon.js", "version-skew.js", "connection-journal.js", "vendor/mlkem.js", "ws-crypto.js", "body-censor.js", "closed-roots.js", "viewports.js", "token-trust.js", "site-access.js", "background.js"],
+    "scripts": ["config.js", "vendor/period-history.js", "vendor/anthropic-data.js", "vendor/openai-data.js", "vendor/copilot-data.js", "vendor/mistral-data.js", "vendor/gemini-data.js", "vendor/kilocode-modelnames-data.js", "vendor/usage-sampler.js", "toolbar-icon.js", "version-skew.js", "connection-journal.js", "vendor/mlkem.js", "ws-crypto.js", "body-censor.js", "closed-roots.js", "viewports.js", "token-trust.js", "site-access.js", "background.js"],
     "persistent": true
   },
   "content_scripts": [

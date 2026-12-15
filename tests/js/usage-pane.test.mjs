@@ -3,7 +3,7 @@
 // that says something in EVERY state it is drawn in (waiting, failed, numbers), the
 // meters carrying the percentages the views report, and the peak clocks agreeing with
 // the views' own peakInfo. Two things draw NOTHING: a provider turned off, and an OpenAI,
-// Copilot or Mistral account this browser is signed out of. A signed-out Anthropic card keeps
+// Copilot, Mistral or Gemini account this browser is signed out of. A signed-out Anthropic card keeps
 // its peak clock, and Copilot on another GitHub account than the editor draws a card
 // without numbers that says so; popup.js takes the whole tab away when every provider
 // is off. All shared files, so one run covers both trees.
@@ -19,7 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(path.join(__dirname, '../../extension-gecko', rel), 'utf8');
 const POPUP_HTML = read('popup/popup.html');
 const VIEW_FILES = ['vendor/usage-chart.js', 'vendor/anthropic-view.js', 'vendor/openai-view.js', 'vendor/copilot-view.js',
-  'vendor/mistral-view.js', 'vendor/deepseek-view.js'];
+  'vendor/mistral-view.js', 'vendor/gemini-view.js', 'vendor/deepseek-view.js'];
 const VIEWS = Object.fromEntries(VIEW_FILES.map(f => [f, read(f)]));
 const PANE_JS = read('popup/usage-pane.js');
 
@@ -60,16 +60,17 @@ const usage = (session, weekly, now = DS_PEAK) => ({
   weekly: weekly == null ? null : { percent: weekly, resetsAt: new Date(now + 3 * 86400e3).toISOString() },
 });
 
-test('one card per provider, in the order Anthropic, OpenAI, GitHub Copilot, Mistral AI, DeepSeek', () => {
+test('one card per provider, in the order Anthropic, Google Gemini, OpenAI, GitHub Copilot, Mistral AI, DeepSeek', () => {
   const { window, host, render } = load(DS_PEAK);
   try {
     render({ anthropic: { mode: 'client', usage: null, opts: {} },
              openai: { mode: 'client', usage: null, opts: {} },
              copilot: { mode: 'tab', usage: null, opts: {}, rows: [] },
              mistral: { mode: 'tab', usage: null, opts: {} },
+             gemini: { mode: 'tab', usage: null, opts: {} },
              deepseek: { mode: 'client', opts: {} } });
     assert.deepEqual(cards(host).map(c => c.querySelector('h2').textContent),
-      ['Anthropic', 'OpenAI', 'GitHub Copilot', 'Mistral AI', 'DeepSeek']);
+      ['Anthropic', 'Google Gemini', 'OpenAI', 'GitHub Copilot', 'Mistral AI', 'DeepSeek']);
     for (const c of cards(host)) {
       assert.ok(c.textContent.trim().length > 20, `${c.querySelector('h2').textContent}: a card is never blank`);
     }
@@ -101,6 +102,7 @@ test('every provider off leaves the pane empty, for popup.js to take the tab awa
              openai: { mode: 'disabled', usage: null, opts: {} },
              copilot: { mode: 'disabled', usage: null, opts: {}, rows: [] },
              mistral: { mode: 'disabled', usage: mistralUsage(), opts: {} },
+             gemini: { mode: 'disabled', usage: geminiUsage(), opts: {} },
              deepseek: { mode: 'disabled', opts: {} } });
     assert.equal(cards(host).length, 0);
   } finally {
@@ -271,13 +273,14 @@ test('GitHub Copilot: a browser on another account than the editor draws a card 
   }
 });
 
-test('signed out draws no card for OpenAI, GitHub Copilot or Mistral; Anthropic keeps only its peak clock', () => {
+test('signed out draws no card for OpenAI, GitHub Copilot, Mistral or Gemini; Anthropic keeps only its peak clock', () => {
   const { window, host, render } = load(DS_PEAK);
   try {
     render({ anthropic: { mode: 'client', usage: { ok: false, error: 'HTTP 401', signedOut: true }, opts: {} },
              openai: { mode: 'client', usage: { ok: false, signedOut: true }, opts: {} },
              copilot: { mode: 'tab', usage: { ok: false, signedOut: true }, opts: {}, rows: [copilotRow()] },
              mistral: { mode: 'tab', usage: { ok: false, signedOut: true }, opts: {} },
+             gemini: { mode: 'tab', usage: { ok: false, signedOut: true }, opts: {} },
              deepseek: { mode: 'client', opts: {} } });
     assert.deepEqual(cards(host).map(c => c.querySelector('h2').textContent), ['Anthropic', 'DeepSeek'],
       'the peak clocks need no account, so they stay');
@@ -436,6 +439,172 @@ test('Mistral AI: a redraw with a new number keeps the card and the meter, and c
     assert.equal(card.querySelector('.meter .fill'), fill);
     assert.equal(fill.style.width, '40%');
     assert.match(card.querySelector('.meter .lbl span').textContent, /^€102\.00 of €255 · 40% /);
+  } finally {
+    window.close();
+  }
+});
+
+// The reading gemini-data.js hands over (fixture account, never a real one), the 5-hour
+// window ending two hours and the weekly one three days after `now`.
+const geminiUsage = (over = {}, now = DS_PEAK) => ({
+  ok: true, accountId: '100000000000000000001', accountEmail: 'user@example.org', plan: 'Pro', tier: 'TIER1',
+  session: { percent: 12, windowName: '5-hour', windowSeconds: 18000,
+    resetsAt: new Date(now + 2 * 3600e3).toISOString() },
+  weekly: { percent: 3, windowName: 'weekly', windowSeconds: 604800,
+    resetsAt: new Date(now + 3 * 86400e3).toISOString() },
+  ...over,
+});
+
+test('Google Gemini: a 5-hour and a Week meter in their window colours, the plan as the pill, no account line', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', usage: geminiUsage(), opts: {} } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'Pro');
+    assert.equal(pill(c).className.includes('granted'), true);
+    assert.deepEqual(meters(c).map(m => [m.label, m.right, m.width, m.hot]), [
+      ['5-hour', '12% · resets in 2h 00m', '12%', false],
+      ['Week', '3% · resets in 3d 0h', '3%', false],
+    ]);
+    const fills = [...c.querySelectorAll('.meter .fill')].map(f => f.style.background);
+    assert.equal(fills[0].includes('accent'), true, '5-hour: the session blue');
+    assert.equal(fills[1], 'rgb(67, 160, 71)', 'week: the weekly green');
+    assert.doesNotMatch(c.textContent, /Account:|account:|user@example/);
+    assert.equal(c.querySelector('svg'), null, 'no window sampled yet: no chart');
+    assert.doesNotMatch(c.textContent, /Last refresh/);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini: without a plan the pill says "signed in", a hot window goes red', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', opts: {},
+      usage: geminiUsage({ plan: null, accountEmail: undefined,
+        session: { percent: 85, windowName: '5-hour', windowSeconds: 18000 } }) } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'signed in');
+    assert.doesNotMatch(c.textContent, /Account:/);
+    const [five] = meters(c);
+    assert.equal(five.hot, true);
+    assert.equal(five.right, '85%', 'no reset date, no countdown');
+
+    // A window the page did not report draws no meter.
+    render({ gemini: { mode: 'tab', opts: {}, usage: geminiUsage({ session: null }) } });
+    assert.deepEqual(meters(cardTitled(host, 'Google Gemini')).map(m => m.label), ['Week']);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini: waiting, failed, stalled and stale readings each say something', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', usage: null, opts: {} } });
+    assert.equal(pill(cardTitled(host, 'Google Gemini')).textContent, 'waiting');
+    assert.match(host.textContent, /Waiting for gemini\.google\.com/);
+
+    render({ gemini: { mode: 'tab', usage: { ok: false, error: 'HTTP 500' }, opts: {} } });
+    let c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'unavailable');
+    assert.match(c.textContent, /Usage unavailable: HTTP 500/);
+    const a = c.querySelector('a');
+    assert.equal(a.href, 'https://gemini.google.com/');
+    assert.equal(a.target, '_blank');
+    assert.equal(a.rel, 'noreferrer');
+    assert.equal(meters(c).length, 0);
+
+    render({ gemini: { mode: 'tab', opts: {}, usage: { ok: false, stalled: true,
+      error: 'gemini.google.com did not answer in 15 s' } } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'no answer');
+    assert.match(c.textContent, /gemini\.google\.com did not answer in 15 s\. If gemini\.google\.com opens normally in a tab/);
+    assert.match(c.textContent, /restart the browser/);
+    assert.doesNotMatch(c.textContent, /Sign in/);
+
+    render({ gemini: { mode: 'tab', opts: {}, usage: geminiUsage({ stale: true, error: 'HTTP 502' }) } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.equal(meters(c).length, 2, 'the old numbers still show');
+    assert.match(c.textContent, /Last refresh failed; these numbers are the previous reading\./);
+    assert.doesNotMatch(c.textContent, /restart the browser/);
+
+    render({ gemini: { mode: 'tab', opts: {}, usage: geminiUsage({
+      stale: true, stalled: true, error: 'gemini.google.com did not answer in 15 s' }) } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.equal(meters(c).length, 2);
+    assert.match(c.textContent, /Last refresh: gemini\.google\.com did not answer in 15 s; these numbers are the previous reading\. If gemini\.google\.com opens normally/);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini: a signed-in account with no usage page says so, and never claims numbers', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', opts: {},
+      usage: { ok: true, noLimits: true, session: null, weekly: null, accountId: null, plan: null } } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'no limits');
+    assert.match(c.textContent, /None of the Google accounts signed in to this browser has Gemini usage limits to show/);
+    assert.match(c.textContent, /Workspace accounts have no usage page/);
+    assert.equal(meters(c).length, 0);
+    assert.doesNotMatch(c.textContent, /Account:|No usage data yet|unavailable/);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini: the chart has a 5-hour and a weekly line, each on its own axis', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const end = DS_PEAK + 3 * 86400e3;
+    const base = geminiUsage({
+      weeklyWindow: { start: end - 7 * 86400e3, end },
+      weeklyHistory: [{ t: DS_PEAK - 3600e3, weekly: 2 }, { t: DS_PEAK, weekly: 3 }],
+    });
+    render({ gemini: { mode: 'tab', opts: {}, usage: base } });
+    let c = cardTitled(host, 'Google Gemini');
+    assert.equal(c.querySelectorAll('polyline').length, 1, 'no 5-hour window yet: the weekly line only');
+    assert.ok(c.querySelector('.usage-chart'), 'the chart wears the pane class');
+
+    render({ gemini: { mode: 'tab', opts: {}, usage: { ...base,
+      sessionWindow: { start: DS_PEAK - 3600e3, end: DS_PEAK + 4 * 3600e3 },
+      history: [{ t: DS_PEAK - 1800e3, session: 10 }, { t: DS_PEAK, session: 12 }] } } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.deepEqual([...c.querySelectorAll('polyline')].map(p => p.getAttribute('stroke')).sort(),
+      ['#43a047', 'var(--accent, #2b6cb0)'].sort(), 'session blue and weekly green, as on the meters');
+    assert.equal(c.querySelectorAll('.usage-axis').length, 2);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini: a redraw with a new number keeps the card and the meter, and changes the text in place', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', usage: geminiUsage(), opts: {} } });
+    const card = cardTitled(host, 'Google Gemini');
+    const fill = card.querySelector('.meter .fill');
+    render({ gemini: { mode: 'tab', usage: geminiUsage({
+      session: { percent: 40, windowName: '5-hour', resetsAt: new Date(DS_PEAK + 3600e3).toISOString() } }), opts: {} } });
+    assert.equal(cardTitled(host, 'Google Gemini'), card);
+    assert.equal(card.querySelector('.meter .fill'), fill, 'the bar is resized, not replaced');
+    assert.equal(fill.style.width, '40%');
+    assert.equal(card.querySelector('.meter .lbl span').textContent, '40% · resets in 1h 00m');
+  } finally {
+    window.close();
+  }
+});
+
+test('a Gemini view module that did not load is reported by name, not as a sign-out', () => {
+  const { window, host, render } = load(DS_PEAK, ['vendor/gemini-view.js']);
+  try {
+    render({ gemini: { mode: 'tab', usage: geminiUsage(), opts: {} },
+             deepseek: { mode: 'client', opts: {} } });
+    assert.deepEqual(cards(host).map(c => c.querySelector('h2').textContent), ['DeepSeek']);
+    assert.match(host.textContent, /The Google Gemini panel did not load/);
+    assert.doesNotMatch(host.textContent, /signed out/);
   } finally {
     window.close();
   }
@@ -785,6 +954,641 @@ test('Copilot and Mistral: a read that got no answer advises a browser restart, 
     c = cardTitled(host, 'Mistral AI');
     assert.match(c.textContent, /Last refresh failed; these numbers are the previous reading\./);
     assert.doesNotMatch(c.textContent, /restart the browser/);
+  } finally {
+    window.close();
+  }
+});
+
+// ---- Google Gemini, round 2: Antigravity as a source ---------------------------------------
+//
+// GeminiView.cardModel decides what the card has (gemini-view.test.mjs pins that); these tests
+// pin what the pane makes of it: the headings, the meters and their colours, the notes and the
+// sign-in anchor, the chart, and that a redraw keeps the nodes. Fixtures are a user@example.org
+// account, never a real one.
+
+const agIn = (ms) => new Date(DS_PEAK + ms).toISOString();
+const agWnd = (percent, resetsAt, windowName) => ({
+  percent, resetsAt, windowName, windowSeconds: windowName === 'weekly' ? 604800 : 18000,
+});
+// The Antigravity leg as gemini-data.js builds it, good: both pools, no samples yet.
+const agLeg = (over = {}) => Object.assign({
+  state: 'ok', ok: true, stale: false, stalled: false, error: null, fetchedAt: DS_PEAK,
+  plan: 'Google AI Pro', accountId: '0123456789abcdef', label: 'user@example.org',
+  models: {
+    session: agWnd(40, agIn(3600e3), '5-hour'), weekly: agWnd(25, agIn(2 * 86400e3), 'weekly'),
+    history: [], sessionWindow: null, weeklyHistory: [], weeklyWindow: null,
+  },
+  other: { session: agWnd(77.5, agIn(3 * 3600e3), '5-hour'), weekly: agWnd(5, agIn(4 * 86400e3), 'weekly') },
+}, over);
+// An Antigravity leg with nothing to show.
+const agNone = (state, error = null, over = {}) => agLeg(Object.assign({
+  state, ok: false, error, plan: null, accountId: null, label: null,
+  models: { session: null, weekly: null, history: [], sessionWindow: null, weeklyHistory: [], weeklyWindow: null },
+  other: { session: null, weekly: null },
+}, over));
+// The same leg with the samples and windows the chart needs.
+const agCharted = () => {
+  const m = agLeg().models;
+  return agLeg({ models: Object.assign(m, {
+    history: [{ t: DS_PEAK - 3600e3, session: 30 }, { t: DS_PEAK, session: 40 }],
+    sessionWindow: { start: DS_PEAK - 3600e3, end: DS_PEAK + 4 * 3600e3 },
+    weeklyHistory: [{ t: DS_PEAK - 3600e3, weekly: 20 }, { t: DS_PEAK, weekly: 25 }],
+    weeklyWindow: { start: DS_PEAK - 4 * 86400e3, end: DS_PEAK + 3 * 86400e3 },
+  }) });
+};
+const agFlags = (over = {}) => Object.assign({
+  ok: true, signedOut: false, stalled: false, stale: false, error: null, noLimits: false,
+}, over);
+const agOnly = (leg = agLeg(), over = {}) => Object.assign({
+  ok: leg.ok, fetchedAt: DS_PEAK, source: 'antigravity', signedOut: leg.state === 'signed_out',
+  stale: leg.stale, stalled: false, error: leg.error, app: null, antigravity: leg,
+}, over);
+// source 'both': the app good (its fields at the top level, its flags in `app`), or, with `appOver`,
+// in that state instead (only its flags).
+const agBoth = (leg = agLeg(), appOver = null, appExtra = {}) => (appOver
+  ? { ok: leg.ok, fetchedAt: DS_PEAK, source: 'both', signedOut: false, stale: false,
+      stalled: !!appOver.stalled, error: appOver.error || null,
+      app: agFlags(Object.assign({ ok: false }, appOver)), antigravity: leg }
+  : Object.assign(geminiUsage(appExtra), { source: 'both', app: agFlags(), stale: false, stalled: false,
+      antigravity: leg }));
+
+// A colour as the browser stores it on a style, so a meter's fill and a chart line's stroke
+// (a var() or a hex) compare equal.
+const painted = (window, color) => {
+  const probe = window.document.createElement('div');
+  probe.style.background = color;
+  return probe.style.background;
+};
+const fills = (c) => [...c.querySelectorAll('.meter .fill')].map(f => f.style.background);
+const subs = (c) => [...c.querySelectorAll('.usage-sub')].map(n => n.textContent);
+const COL = (window) => window.UsageChart.COLORS;
+
+test('Google Gemini, Antigravity alone: two headed pools, the Gemini models in the window colours, no account line', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', usage: agOnly(), opts: {} } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'Google AI Pro');
+    assert.equal(pill(c).className.includes('granted'), true);
+    assert.deepEqual(subs(c), ['Antigravity · Gemini models', 'Antigravity · Claude and GPT models']);
+    assert.doesNotMatch(c.textContent, /Gemini app/);
+    assert.deepEqual(meters(c).map(m => [m.label, m.right, m.width]), [
+      ['5-hour', '40% · resets in 1h 00m', '40%'],
+      ['Week', '25% · resets in 2d 0h', '25%'],
+      ['5-hour', '77.5% · resets in 3h 00m', '77.5%'],
+      ['Week', '5% · resets in 4d 0h', '5%'],
+    ]);
+    const f = fills(c);
+    assert.equal(f[0], painted(window, COL(window).session), 'Gemini models 5-hour: the session colour');
+    assert.equal(f[1], painted(window, COL(window).weekly), 'Gemini models week: the weekly colour');
+    assert.equal(f[2], '', 'the Claude and GPT pool has no chart line, so no colour of its own');
+    assert.equal(f[3], '');
+    // The heading precedes its meters; nothing follows the last meter.
+    const order = [...c.children].map(n => n.className.split(' ')[0]);
+    assert.deepEqual(order, ['card-head', 'usage-sub', 'meter', 'meter', 'usage-sub', 'meter', 'meter']);
+    assert.doesNotMatch(c.textContent, /Account:|account:|user@example/);
+    assert.equal(c.querySelector('svg'), null, 'no window sampled yet: no chart');
+    assert.doesNotMatch(c.textContent, /previous reading|Last refresh/);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, Antigravity alone: one pool draws one heading, and a hot window goes red', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const leg = agLeg({ plan: null, label: null,
+      models: Object.assign(agLeg().models, { session: agWnd(85, null, '5-hour') }),
+      other: { session: null, weekly: null } });
+    render({ gemini: { mode: 'tab', usage: agOnly(leg), opts: {} } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'signed in');
+    assert.deepEqual(subs(c), ['Antigravity · Gemini models'], 'an empty pool draws no heading');
+    assert.doesNotMatch(c.textContent, /Account:/);
+    const [five] = meters(c);
+    assert.equal(five.hot, true);
+    assert.equal(five.right, '85%');
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, Antigravity alone: the chart has a 5-hour and a weekly line in the meters\' colours', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', usage: agOnly(agCharted()), opts: {} } });
+    const c = cardTitled(host, 'Google Gemini');
+    const chart = c.querySelector('.usage-chart');
+    assert.ok(chart, 'the chart wears the pane class');
+    assert.equal(c.lastChild, chart, 'and closes the card');
+    const strokes = [...c.querySelectorAll('polyline')].map(p => painted(window, p.getAttribute('stroke')));
+    assert.deepEqual(strokes.sort(), fills(c).slice(0, 2).sort(), 'each Gemini models meter shares its line\'s colour');
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, Antigravity alone: each state with no numbers says one short thing, in its own pill', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const cases = [
+      ['not_running', null, 'not running', 'unknown', /^Antigravity is not running on the computer BrowserPlug's server runs on\.$/],
+      ['signed_out', null, 'signed out', 'unknown', /^Antigravity is running, but nobody is signed in to it\.$/],
+      ['unreadable', 'HTTP 500', 'unavailable', 'denied', /^Antigravity's usage could not be read \(HTTP 500\)\.$/],
+      ['pending', null, 'waiting', 'unknown', /^Reading Antigravity…$/],
+      ['no_server', 'not connected', 'no server', 'denied', /not connected to it\.$/],
+      ['server_no_answer', 'timed out', 'no answer', 'denied', /older than this extension/],
+    ];
+    for (const [state, error, text, tone, re] of cases) {
+      render({ gemini: { mode: 'tab', usage: agOnly(agNone(state, error)), opts: {} } });
+      const c = cardTitled(host, 'Google Gemini');
+      assert.ok(c, `${state}: the card is drawn, even for a signed-out Antigravity`);
+      assert.equal(pill(c).textContent, text, state);
+      assert.equal(pill(c).className.includes(tone), true, `${state}: ${tone}`);
+      assert.deepEqual(subs(c), ['Antigravity'], state);
+      assert.equal(meters(c).length, 0, state);
+      const notes = [...c.querySelectorAll('.usage-note')];
+      assert.equal(notes.length, 1, `${state}: one note`);
+      assert.match(notes[0].textContent, re, state);
+      assert.equal(c.querySelector('a'), null, `${state}: Antigravity has no sign-in link`);
+    }
+  } finally {
+    window.close();
+  }
+});
+
+const HELD_AT = new Date(2026, 11, 15, 9, 5).getTime();   // the same wall time on every machine
+const agHeldLeg = (over = {}) => agLeg(Object.assign({ state: 'not_running', held: true, stale: true, asOf: HELD_AT }, over));
+
+test('Google Gemini, Antigravity alone: a held reading draws dimmed with "as of" in the heading and no note', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', opts: {},
+      usage: agOnly(agHeldLeg({ error: 'connection refused' })) } });
+    let c = cardTitled(host, 'Google Gemini');
+    assert.equal(meters(c).length, 4, 'the old numbers still draw');
+    assert.equal(pill(c).textContent, 'Google AI Pro');
+    assert.equal(c.querySelector('.usage-note'), null, 'no stale note line any more');
+    assert.doesNotMatch(c.textContent, /previous reading|did not answer the latest/);
+    assert.equal(subs(c)[0].endsWith('as of 09:05') || /as of (\d{2}:\d{2}|\d+ \w{3} \d{2}:\d{2})$/.test(subs(c)[0]), true, subs(c)[0]);
+    const dim = [...c.querySelectorAll('.usage-dim')];
+    assert.equal(dim.length, 2, 'both pools are dimmed');
+    assert.ok(dim.every(d => d.querySelector('.meter')), 'a dimmed block holds its meters');
+    assert.match(c.querySelector('.usage-dim .usage-sub').title, /Antigravity is not running on the computer BrowserPlug's server runs on\. Showing the reading from /);
+
+    // A live reading has nothing dimmed.
+    render({ gemini: { mode: 'tab', opts: {}, usage: agOnly(agLeg()) } });
+    assert.equal(cardTitled(host, 'Google Gemini').querySelector('.usage-dim'), null);
+
+    // The server's own stale reading is drawn the same way.
+    render({ gemini: { mode: 'tab', opts: {}, usage: agOnly(agLeg({ held: true, asOf: HELD_AT, stale: true, error: 'HTTP 502' })) } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.equal(c.querySelector('.usage-note'), null);
+    assert.equal(c.querySelectorAll('.usage-dim').length, 2);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, Antigravity alone: not installed is one quiet note, nothing dimmed', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', opts: {}, usage: agOnly(agNone('not_installed', 'Antigravity is not installed')) } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'not installed');
+    assert.deepEqual(subs(c), ['Antigravity']);
+    const notes = [...c.querySelectorAll('.usage-note')];
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].textContent, 'Antigravity is not installed on the computer BrowserPlug\'s server runs on.');
+    assert.equal(c.querySelector('.usage-dim'), null);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, both sources: one leg failing leaves the other drawn, each with its own note', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    // Antigravity signed out, the app fine: its note is kept (those numbers may be another account's).
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(agNone('signed_out')) } });
+    let c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'Pro');
+    assert.deepEqual(subs(c), ['Gemini app', 'Antigravity']);
+    assert.deepEqual(meters(c).map(m => m.width), ['12%', '3%'], 'the app\'s meters draw');
+    assert.match(c.textContent, /Antigravity is running, but nobody is signed in to it\./);
+    assert.equal(c.querySelector('a'), null);
+
+    // Not running, nothing held: the card is the app's alone, with no word about Antigravity.
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(agNone('not_running')) } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.deepEqual(subs(c), [], 'no headings at all, as for the app alone');
+    assert.deepEqual(meters(c).map(m => m.width), ['12%', '3%']);
+    assert.equal(c.querySelector('.usage-note'), null);
+    assert.doesNotMatch(c.textContent, /Antigravity/);
+
+    // The app failing (an error with the sign-in anchor), Antigravity fine.
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(agLeg(), { error: 'HTTP 500' }) } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'Google AI Pro', 'the plan of the leg that has numbers');
+    assert.deepEqual(subs(c), ['Gemini app', 'Antigravity · Gemini models', 'Antigravity · Claude and GPT models']);
+    assert.deepEqual(meters(c).map(m => m.width), ['40%', '25%', '77.5%', '5%']);
+    const links = [...c.querySelectorAll('a')];
+    assert.equal(links.length, 1);
+    assert.equal(links[0].textContent, 'gemini.google.com');
+    assert.equal(links[0].href, 'https://gemini.google.com/');
+    assert.equal(links[0].target, '_blank');
+    assert.equal(links[0].rel, 'noreferrer');
+    const appNote = links[0].parentNode;
+    assert.equal(appNote.textContent, 'Usage unavailable: HTTP 500. Sign in at gemini.google.com in this browser '
+      + 'to see the 5-hour and weekly limits here.', 'the sentence is whole around its anchor');
+    assert.equal(appNote.previousSibling.textContent, 'Gemini app', 'the note sits under the app\'s heading');
+    // With the app's fields gone, the Antigravity meters take the chart colours of the Both layout.
+    assert.equal(fills(c)[0], painted(window, COL(window).monthly));
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, both sources: the app signed out still draws the card, with the link; the app alone draws none', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(agLeg(), { signedOut: true }) } });
+    let c = cardTitled(host, 'Google Gemini');
+    assert.ok(c, 'Antigravity has numbers, so the card shows');
+    assert.match(c.textContent, /Not signed in to gemini\.google\.com in this browser\. Sign in there/);
+    assert.equal(c.querySelectorAll('a').length, 1);
+    assert.equal(meters(c).length, 4);
+
+    // Both legs failing: still a card, the two notes, no numbers.
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(agNone('signed_out'), { signedOut: true }) } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.ok(c);
+    assert.equal(meters(c).length, 0);
+    assert.equal(c.querySelectorAll('.usage-note').length, 2);
+
+    // Antigravity quiet and the app signed out: as the app alone, no card at all.
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(agNone('not_installed'), { signedOut: true }) } });
+    assert.equal(cardTitled(host, 'Google Gemini'), undefined);
+
+    render({ gemini: { mode: 'tab', opts: {}, usage: { ok: false, signedOut: true, source: 'app' } } });
+    assert.equal(cardTitled(host, 'Google Gemini'), undefined);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, both sources: a stalled or Workspace app leg keeps its round-1 wording beside Antigravity', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', opts: {},
+      usage: agBoth(agLeg(), { stalled: true, error: 'gemini.google.com did not answer in 15 s' }) } });
+    let c = cardTitled(host, 'Google Gemini');
+    assert.match(c.textContent, /gemini\.google\.com did not answer in 15 s\. If gemini\.google\.com opens normally in a tab/);
+    assert.equal(c.querySelector('a'), null, 'a stall is not a sign-in problem');
+    assert.equal(meters(c).length, 4);
+
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(agLeg(), { ok: true, noLimits: true }) } });
+    c = cardTitled(host, 'Google Gemini');
+    assert.match(c.textContent, /None of the Google accounts signed in to this browser has Gemini usage limits to show/);
+    assert.equal(meters(c).length, 4);
+  } finally {
+    window.close();
+  }
+});
+
+// ---- Google Gemini, round 3: source Both draws two columns --------------------------------
+//
+// With both legs holding numbers the model carries `columns` (gemini-view.test.mjs pins its
+// shape); the pane paints Antigravity on the left and the app on the right, then only the
+// sections' account lines and notes. The Antigravity track is one bar cut in half (top: Gemini
+// models, bottom: Claude and GPT models, dimmed); the app's is a plain bar.
+
+const colsOf = (c) => [...c.querySelectorAll('.usage-cols > .usage-col')];
+const rowsOf = (col) => [...col.querySelectorAll('.meter')].map(m => ({
+  el: m,
+  label: m.querySelector('.lbl b').textContent,
+  right: m.querySelector('.lbl span').textContent,
+  title: m.getAttribute('title'),
+  split: m.querySelector('.track').classList.contains('split'),
+  fills: [...m.querySelectorAll('.fill')],
+}));
+const chartedBoth = () => {
+  const end = DS_PEAK + 3 * 86400e3;
+  return agBoth(agCharted(), null, {
+    sessionWindow: { start: DS_PEAK - 3600e3, end: DS_PEAK + 4 * 3600e3 },
+    history: [{ t: DS_PEAK - 1800e3, session: 10 }, { t: DS_PEAK, session: 12 }],
+    weeklyWindow: { start: end - 7 * 86400e3, end },
+    weeklyHistory: [{ t: DS_PEAK - 3600e3, weekly: 2 }, { t: DS_PEAK, weekly: 3 }],
+  });
+};
+
+test('Google Gemini, both sources: two columns, Antigravity left with split tracks, the app right, no key line, a grouped chart', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', usage: chartedBoth(), opts: {} } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'Pro', 'with both, the app\'s plan names the card');
+    // The columns come first, then the chart: no account line between them.
+    assert.deepEqual([...c.children].map(n => n.className.split(' ')[0]),
+      ['card-head', 'usage-cols', 'usage-chart']);
+    assert.equal(c.querySelector('.usage-cols .usage-cols'), null);
+    assert.deepEqual(subs(c), ['Antigravity', 'Gemini app'], 'one heading per column, none per pool');
+    const [left, right] = colsOf(c);
+    assert.equal(colsOf(c).length, 2);
+    assert.deepEqual([...left.children].map(n => n.className.split(' ')[0]), ['usage-sub', 'meter', 'meter']);
+    assert.deepEqual([...right.children].map(n => n.className.split(' ')[0]), ['usage-sub', 'meter', 'meter']);
+    assert.equal(c.querySelector('.usage-note'), null, 'no key line, no account line');
+    assert.doesNotMatch(c.textContent, /Account:|account:|Top: Gemini models|user@example/);
+
+    const col = COL(window);
+    const [ag5, agW] = rowsOf(left);
+    assert.deepEqual([ag5.label, ag5.right, agW.label, agW.right], ['5-hour', '40% · 78%', 'Weekly', '25% · 5%']);
+    assert.equal(ag5.split, true);
+    assert.equal(ag5.title, 'Gemini models 40% used, resets in 1h 00m\nClaude and GPT models 78% used, resets in 3h 00m');
+    assert.equal(agW.title, 'Gemini models 25% used, resets in 2d 0h\nClaude and GPT models 5% used, resets in 4d 0h');
+    // Two fills in one track: widths per pool, one colour (the window's chart line), the bottom dimmed.
+    assert.deepEqual(ag5.fills.map(f => f.style.width), ['40%', '77.5%']);
+    assert.deepEqual(agW.fills.map(f => f.style.width), ['25%', '5%']);
+    assert.deepEqual(ag5.fills.map(f => f.style.background), Array(2).fill(painted(window, col.monthly)));
+    assert.deepEqual(agW.fills.map(f => f.style.background), Array(2).fill(painted(window, col.completions)));
+    assert.deepEqual(ag5.fills.map(f => f.classList.contains('dim')), [false, true]);
+    assert.deepEqual(ag5.fills.map(f => f.classList.contains('top') ? 'top' : f.classList.contains('bot') ? 'bot' : ''), ['top', 'bot']);
+    assert.equal(ag5.el.querySelector('.track .sep') !== null, true, 'a thin divider between the halves');
+
+    const [app5, appW] = rowsOf(right);
+    assert.deepEqual([app5.label, app5.right, appW.label, appW.right], [
+      '5-hour', '12%', 'Weekly', '3%']);
+    assert.equal(app5.split, false);
+    assert.equal(app5.title, '5-hour 12% used, resets in 2h 00m');
+    assert.equal(appW.title, 'Weekly 3% used, resets in 3d 0h');
+    assert.deepEqual([app5.fills.length, app5.fills[0].style.width, appW.fills[0].style.width], [1, '12%', '3%']);
+    assert.equal(app5.fills[0].style.background, painted(window, col.session));
+    assert.equal(appW.fills[0].style.background, painted(window, col.weekly));
+    assert.equal(new Set([ag5.fills[0], agW.fills[0], app5.fills[0], appW.fills[0]].map(f => f.style.background)).size, 4,
+      'four windows, four colours');
+
+    // Right-hand text is short enough for a column about half the popup wide.
+    for (const r of [...rowsOf(left), ...rowsOf(right)]) assert.ok(r.right.length <= 12, r.right);
+
+    // The chart is the one grouped legend: Gemini's two entries, then Antigravity's.
+    const chart = c.querySelector('.usage-chart');
+    assert.equal(c.lastChild, chart);
+    // Spacing between entries is flex gap, so the text carries none.
+    const legend = chart.firstChild.textContent;
+    assert.equal(legend, 'Usage since resetGemini● 5-hour● WeeklyAntigravity● 5-hour● Weekly');
+    assert.equal(chart.querySelectorAll('.usage-legend-group').length, 2);
+    const strokes = [...chart.querySelectorAll('polyline')].map(p => painted(window, p.getAttribute('stroke')));
+    assert.deepEqual(strokes.sort(), [col.session, col.weekly, col.monthly, col.completions].map(x => painted(window, x)).sort());
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, both sources: the columns cannot overflow at the popup width (grid of two shrinkable tracks, one-line rows)', () => {
+  // jsdom has no layout, so the stylesheet is what is checked: two equal tracks that may shrink
+  // below their text, and a label row that never wraps.
+  assert.match(POPUP_HTML, /\.usage-cols\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/);
+  assert.match(POPUP_HTML, /\.usage-col\s*\{[^}]*min-width:\s*0/);
+  assert.match(POPUP_HTML, /\.usage-col \.meter \.lbl\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(POPUP_HTML, /\.usage-col \.usage-sub\s*\{[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/,
+    'a column heading stays on one line, so the two columns\' rows line up');
+  assert.match(POPUP_HTML, /\.meter \.track\.split \.fill\.top\s*\{[^}]*top:\s*0/);
+  assert.match(POPUP_HTML, /\.meter \.track\.split \.fill\.bot\s*\{[^}]*bottom:\s*0/);
+  assert.match(POPUP_HTML, /\.meter \.track\.split \.fill\.dim:not\(\.hot\)\s*\{[^}]*opacity/,
+    'the bottom half is dimmed unless hot: a hot half is the same red as the app column\'s bar');
+  assert.doesNotMatch(POPUP_HTML, /\.fill\.dim\s*\{/, 'no rule dims a hot half on top of its red');
+  // The colours come from the pane's theme variables, never a literal that one theme would lose.
+  const block = POPUP_HTML.slice(POPUP_HTML.indexOf('.usage-cols {'), POPUP_HTML.indexOf('/* ---- Footer'));
+  assert.doesNotMatch(block, /#[0-9a-fA-F]{3,6}\b/);
+});
+
+test('Google Gemini: no layout paints an account line or the split-bar key', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const states = {
+      'two columns, one address': chartedBoth(),
+      'two columns, two addresses': agBoth(agLeg({ label: 'work@corp.example' }), null, { accountEmail: 'me@gmail.example' }),
+      'stacked, Antigravity not running': agBoth(agNone('not_running'), null, { accountEmail: 'me@gmail.example' }),
+      'stacked, app failing': agBoth(agLeg({ label: 'work@corp.example' }), { error: 'HTTP 500' }),
+      'Antigravity only': agOnly(),
+      'Gemini app only': geminiUsage(),
+    };
+    for (const [name, usage] of Object.entries(states)) {
+      render({ gemini: { mode: 'tab', opts: {}, usage } });
+      const c = cardTitled(host, 'Google Gemini');
+      assert.ok(c.querySelector('.meter'), `${name}: the card has numbers to show`);
+      assert.doesNotMatch(c.textContent, /Account:|account:|Top: Gemini models|@example|@corp|@gmail/, name);
+      assert.equal(c.querySelector('.usage-key'), null, name);
+    }
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, both sources: an unknown pool leaves its half empty and prints a dash', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const leg = agLeg({ other: { session: null, weekly: agWnd(5, agIn(4 * 86400e3), 'weekly') } });
+    render({ gemini: { mode: 'tab', usage: agBoth(leg), opts: {} } });
+    const [left] = colsOf(cardTitled(host, 'Google Gemini'));
+    const [r5, rW] = rowsOf(left);
+    assert.equal(r5.right, '40% · –');
+    assert.equal(r5.title, 'Gemini models 40% used, resets in 1h 00m\nClaude and GPT models: no figure');
+    assert.deepEqual(r5.fills.map(f => f.style.width), ['40%', '0%'], 'the half is there, empty');
+    assert.equal(rW.right, '25% · 5%');
+
+    // The top pool unknown instead: the dash comes first.
+    const leg2 = agLeg({ models: Object.assign(agLeg().models, { weekly: null }) });
+    render({ gemini: { mode: 'tab', usage: agBoth(leg2), opts: {} } });
+    const rows = rowsOf(colsOf(cardTitled(host, 'Google Gemini'))[0]);
+    assert.equal(rows[1].right, '– · 5%');
+    assert.equal(rows[1].fills[0].style.width, '0%');
+    assert.equal(rows[1].fills[1].style.width, '5%');
+
+    // A row with both pools unknown is not drawn at all.
+    const leg3 = agLeg({ models: Object.assign(agLeg().models, { weekly: null }),
+      other: { session: agWnd(77.5, agIn(3 * 3600e3), '5-hour'), weekly: null } });
+    render({ gemini: { mode: 'tab', usage: agBoth(leg3), opts: {} } });
+    const [l3, r3] = colsOf(cardTitled(host, 'Google Gemini'));
+    assert.deepEqual(rowsOf(l3).map(r => r.label), ['5-hour']);
+    assert.deepEqual(rowsOf(r3).map(r => r.label), ['5-hour', 'Weekly'], 'the columns are independent');
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, both sources: a half at 80% or more, and an app meter at 80%, go red; the figure printed decides', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const leg = agLeg({
+      models: Object.assign(agLeg().models, { session: agWnd(85, agIn(3600e3), '5-hour'), weekly: agWnd(79.4, agIn(86400e3), 'weekly') }),
+      other: { session: agWnd(79.6, agIn(3600e3), '5-hour'), weekly: agWnd(10, agIn(86400e3), 'weekly') },
+    });
+    render({ gemini: { mode: 'tab', usage: agBoth(leg, null, { session: { percent: 90, windowName: '5-hour',
+      resetsAt: agIn(3600e3) } }), opts: {} } });
+    const [left, right] = colsOf(cardTitled(host, 'Google Gemini'));
+    const [r5, rW] = rowsOf(left);
+    const hot = (r) => r.fills.map(f => f.classList.contains('hot'));
+    assert.deepEqual(hot(r5), [true, true], '85 and 79.6 (printed 80%) are hot');
+    assert.deepEqual(hot(rW), [false, false], '79.4 prints 79%');
+    assert.equal(r5.fills[0].style.background, '', 'a hot half takes the red from the class, not a window colour');
+    assert.equal(r5.fills[1].classList.contains('dim'), true, 'the bottom stays dimmed when hot');
+    assert.equal(rW.fills[0].style.background, painted(window, COL(window).completions));
+    const [a5, aW] = rowsOf(right);
+    assert.deepEqual([hot(a5), hot(aW)], [[true], [false]]);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, both sources: with one leg lacking numbers, or one source picked, the round 2 layout stays (no columns)', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const states = {
+      'Antigravity signed out': agBoth(agNone('signed_out')),
+      'app failing': agBoth(agLeg(), { error: 'HTTP 500' }),
+      'app signed out': agBoth(agLeg(), { signedOut: true }),
+      'Antigravity alone': agOnly(),
+      'app alone': geminiUsage(),
+    };
+    for (const [name, usage] of Object.entries(states)) {
+      render({ gemini: { mode: 'tab', opts: {}, usage } });
+      const c = cardTitled(host, 'Google Gemini');
+      assert.equal(c.querySelector('.usage-cols'), null, name);
+      assert.equal(c.querySelector('.track.split'), null, name);
+      assert.equal(c.querySelector('.usage-key'), null, name);
+    }
+    // The "signed out" note keeps its full-width place beside the app's meters.
+    render({ gemini: { mode: 'tab', opts: {}, usage: states['Antigravity signed out'] } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.deepEqual([...c.children].map(n => n.className.split(' ')[0]),
+      ['card-head', 'usage-sub', 'meter', 'meter', 'usage-sub', 'usage-note']);
+    assert.match(c.lastChild.textContent, /nobody is signed in/);
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini, both sources: a held leg still draws the columns, the Antigravity one dimmed, with "as of" and no note', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(agHeldLeg({ error: 'HTTP 502' })) } });
+    const c = cardTitled(host, 'Google Gemini');
+    const [left, right] = colsOf(c);
+    assert.equal(colsOf(c).length, 2);
+    assert.ok(left.classList.contains('usage-dim'));
+    assert.ok(!right.classList.contains('usage-dim'));
+    assert.match(left.querySelector('.usage-sub').textContent, /^Antigravity · (as of )?(\d{2}:\d{2}|\d+ \w{3} \d{2}:\d{2})$/);
+    assert.equal(right.querySelector('.usage-sub').textContent, 'Gemini app');
+    assert.match(left.querySelector('.usage-sub').title, /Showing the reading from/);
+    assert.equal(c.querySelector('.usage-note'), null, 'no note line for a held leg');
+    assert.equal(left.querySelectorAll('.meter').length, 2);
+    // A window that had reset reads 0 % with a plain figure.
+    const reset = Object.assign(agWnd(0, null, '5-hour'), { reset: true });
+    const leg = agHeldLeg({ models: Object.assign(agLeg().models, { session: reset }) });
+    render({ gemini: { mode: 'tab', opts: {}, usage: agBoth(leg) } });
+    const row = rowsOf(colsOf(cardTitled(host, 'Google Gemini'))[0])[0];
+    assert.equal(row.right, '0% · 78%');
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini: the dim class keeps held figures legible (dimmed, not faint)', () => {
+  const m = POPUP_HTML.match(/\.usage-dim\s*\{[^}]*opacity:\s*([0-9.]+)/);
+  assert.ok(m, 'one CSS class dims a held reading');
+  assert.ok(Number(m[1]) >= 0.5 && Number(m[1]) < 1, `opacity ${m[1]}`);
+});
+
+test('Google Gemini, both sources: a redraw with a new percentage keeps the card, columns, bars and notes, and changes numbers in place', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ gemini: { mode: 'tab', opts: {}, usage: chartedBoth() } });
+    const card = cardTitled(host, 'Google Gemini');
+    const grab = () => ({
+      cols: card.querySelector('.usage-cols'),
+      subs: [...card.querySelectorAll('.usage-sub')],
+      meters: [...card.querySelectorAll('.meter')],
+      fills: [...card.querySelectorAll('.meter .fill')],
+      seps: [...card.querySelectorAll('.sep')],
+      notes: [...card.querySelectorAll('.usage-note')],
+      chart: card.querySelector('.usage-chart'),
+    });
+    const before = grab();
+    assert.equal(before.fills.length, 6, 'two split tracks of two fills, two plain bars');
+    const leg = agCharted();
+    leg.models.session = agWnd(55, agIn(1800e3), '5-hour');
+    const next = chartedBoth();
+    next.antigravity = leg;
+    render({ gemini: { mode: 'tab', opts: {}, usage: next } });
+    assert.equal(cardTitled(host, 'Google Gemini'), card);
+    const after = grab();
+    for (const k of ['subs', 'meters', 'fills', 'seps', 'notes']) assert.deepEqual(after[k], before[k], k);
+    assert.equal(after.cols, before.cols);
+    assert.equal(after.chart, before.chart, 'the chart stays too');
+    assert.equal(before.fills[0].style.width, '55%', 'the top half of the 5-hour track is resized');
+    assert.equal(card.querySelectorAll('.meter .lbl span')[0].textContent, '55% · 78%');
+    assert.equal(card.querySelector('.meter').getAttribute('title').split('\n')[0],
+      'Gemini models 55% used, resets in 30m 00s');
+
+    // A pool turning unknown keeps the same nodes too (an empty half, a dash).
+    const gone = chartedBoth();
+    gone.antigravity = agCharted();
+    gone.antigravity.other = { session: null, weekly: agWnd(5, agIn(4 * 86400e3), 'weekly') };
+    render({ gemini: { mode: 'tab', opts: {}, usage: gone } });
+    assert.deepEqual(grab().fills, before.fills);
+    assert.equal(before.fills[1].style.width, '0%');
+    assert.equal(card.querySelectorAll('.meter .lbl span')[0].textContent, '40% · –');
+  } finally {
+    window.close();
+  }
+});
+
+test('Google Gemini: the pane paints the model it is given, and decides nothing itself', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    const w = agWnd(61, agIn(3600e3), '5-hour');
+    window.GeminiView.cardModel = () => ({
+      source: 'both', hidden: false, pill: { tone: 'unknown', text: 'odd' }, signIn: true, chart: false,
+      sections: [
+        { key: 'app', heading: 'First', meters: [{ label: 'Zed', percent: 61, window: w, slot: 'completions' }],
+          notes: [{ kind: 'info', text: 'Open the door and sign in.', link: { label: 'door', href: 'https://example.org/x' } }] },
+        { key: 'antigravity', heading: null, meters: [],
+          notes: [{ kind: 'error', text: 'plain words', link: null }] },
+      ],
+    });
+    render({ gemini: { mode: 'tab', usage: { ok: true }, opts: {} } });
+    const c = cardTitled(host, 'Google Gemini');
+    assert.equal(pill(c).textContent, 'odd');
+    assert.deepEqual([...c.children].map(n => n.textContent), ['Google Geminiodd',
+      'First', 'Zed61% · resets in 1h 00m', 'Open the door and sign in.', 'plain words']);
+    assert.equal(fills(c)[0], painted(window, COL(window).completions));
+    const a = c.querySelector('a');
+    assert.equal(a.textContent, 'door');
+    assert.equal(a.href, 'https://example.org/x');
+    assert.equal(c.querySelector('svg'), null, 'chart: false draws none');
+
+    // hidden: no card.
+    window.GeminiView.cardModel = () => ({ source: 'app', hidden: true, pill: null, sections: [], signIn: false, chart: false });
+    render({ gemini: { mode: 'tab', usage: { ok: true }, opts: {} } });
+    assert.equal(cardTitled(host, 'Google Gemini'), undefined);
+  } finally {
+    window.close();
+  }
+});
+
+test('the cards keep their order with Gemini reading Antigravity: Anthropic, Google Gemini, OpenAI, GitHub Copilot, Mistral AI, DeepSeek', () => {
+  const { window, host, render } = load(DS_PEAK);
+  try {
+    render({ deepseek: { mode: 'client', opts: {} },
+             mistral: { mode: 'tab', usage: null, opts: {} },
+             copilot: { mode: 'tab', usage: null, opts: {}, rows: [] },
+             openai: { mode: 'client', usage: null, opts: {} },
+             gemini: { mode: 'tab', usage: agBoth(), opts: {} },
+             anthropic: { mode: 'client', usage: null, opts: {} } });
+    assert.deepEqual(cards(host).map(c => c.querySelector('h2').textContent),
+      ['Anthropic', 'Google Gemini', 'OpenAI', 'GitHub Copilot', 'Mistral AI', 'DeepSeek'],
+      'the order is the pane\'s, not the order of the state\'s keys');
   } finally {
     window.close();
   }

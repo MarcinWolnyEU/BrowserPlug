@@ -22,7 +22,7 @@
  * `key` names the quota ('weekly', 'monthly'): it is the sample field, the prefix of the
  * `<key>History` / `<key>Window` fields attach() adds, and of the persisted fields.
  *
- * createAccountSet() is the persistence all four stores share. Samples belong to an
+ * createAccountSet() is the persistence every usage store shares. Samples belong to an
  * ACCOUNT (the claude.ai organization, the ChatGPT account id, the github.com login, the
  * Mistral identity id), so each account keeps its own, and signing in as somebody else
  * neither shows their numbers under yours nor loses yours: signing back in finds them where
