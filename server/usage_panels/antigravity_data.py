@@ -260,6 +260,11 @@ def _post(port, method, token):
             if total > MAX_BODY_BYTES:
                 raise _Failure("answer too large")
             chunks.append(chunk)
+        if expired.is_set():
+            # The watchdog's shutdown reads as EOF, which can pass for a clean end: a
+            # dribbled chunk-size line of zeros then parses as the last chunk. Whatever
+            # arrived, the answer was cut off, not finished.
+            raise _Failure("Antigravity's local service is not answering")
         try:
             body = json.loads(b"".join(chunks).decode("utf-8"))
         except (ValueError, RecursionError):

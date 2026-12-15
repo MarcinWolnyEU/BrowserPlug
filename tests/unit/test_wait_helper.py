@@ -191,6 +191,8 @@ ALLOWED_LOOPS = {
     "test_reports_offloop.py::Ticker.run": "samples the loop's own tick gaps until stopped",
     "test_http_endpoints.py::test_the_host_guards_interface_lookup_runs_on_a_worker_not_the_loop.ticker":
         "ticks on the loop to show it was never blocked",
+    "test_antigravity_data.py::test_the_wait_is_bounded_and_the_loop_keeps_running.scenario.ticker":
+        "samples the loop's own tick gaps until stopped",
     "test_watchdog.py::test_a_busy_but_not_blocked_loop_is_left_alone":
         "drives load for a fixed time; the time is the subject",
     "test_request_queue.py::test_queue_wait_does_not_consume_the_execution_budget":

@@ -300,6 +300,8 @@ function fourWindows(now) {
   };
 }
 const legendOf = (el) => [...el.firstChild.children].slice(1).map(s => s.textContent);
+// Labels follow the viewer's locale ("14:00" or "2:00 PM"), so the patterns pin only the
+// shape: a time starts with digits, a day with a weekday. Never assert on AM/PM letters.
 const TIME = /^\d{1,2}:\d{2}/;
 const DAY = /^\w{3} \d{1,2}:\d{2}/;
 
@@ -334,7 +336,7 @@ test('usage-chart: monthlyAxis and completionsAxis pick the axis row format', ()
   const t = UC.build(u, { monthly: true, completions: true, monthlyAxis: 'time', completionsAxis: 'day' });
   const axes = [...t.querySelectorAll('.usage-axis')];
   assert.match(axes[0].firstChild.textContent, TIME);
-  assert.doesNotMatch(axes[0].firstChild.textContent, /[A-Za-z]/, 'time: HH:MM only');
+  assert.doesNotMatch(axes[0].firstChild.textContent, DAY, 'time: no weekday in front');
   assert.match(axes[1].firstChild.textContent, DAY);
   const d = UC.build(u, { monthly: true, monthlyAxis: 'day' });
   assert.match(d.querySelector('.usage-axis').lastChild.textContent, DAY);
@@ -353,7 +355,7 @@ test('usage-chart: four series with four windows give four axis rows, four legen
   const axes = [...el.querySelectorAll('.usage-axis')];
   assert.equal(axes.length, 4, 'one axis row per distinct window');
   assert.match(axes[2].firstChild.textContent, TIME, 'the Antigravity 5-hour row reads as a time');
-  assert.doesNotMatch(axes[2].firstChild.textContent, /[A-Za-z]/);
+  assert.doesNotMatch(axes[2].firstChild.textContent, DAY, 'the time row carries no weekday');
   assert.match(axes[3].firstChild.textContent, DAY, 'the Antigravity weekly row reads as a day');
   assert.equal(el.querySelectorAll('svg line[stroke-dasharray="2 2"]').length, 4, 'a now marker per running window');
 }));
