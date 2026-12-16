@@ -7,6 +7,9 @@ This document stores the history of the updates of extensions, when they were re
 | 1.0.0   | Days in review*| 2            | 31           | not released | 0            | waiting      | 3            |
 |         | Submitted      | 2026-10-13   | 2026-10-13   |              | 2026-10-23   | 2026-10-23   | 2026-10-23   |
 |         | Published      | 2026-10-15   | 2026-11-25\*\* |              | 2026-10-23   |              | 2026-10-28   |
+| 1.1.0   | Days in review*|              |              | not released |              | waiting for previous |      |
+|         | Submitted      | 2026-12-16   | 2026-12-16   |              | 2026-12-16   |              | 2026-12-16   |
+|         | Published      |              |              |              |              |              |              |
 
 \* Days in review: The number of days weekdays extension was in review (omits the day submitted, Saturdays and Sundays)
 \*\* Published after reaching out to support
