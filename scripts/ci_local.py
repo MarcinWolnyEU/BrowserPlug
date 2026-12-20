@@ -414,12 +414,16 @@ ACTIONS: dict[str, ActionSpec] = {
         "setup-uv", frozenset({"version", "python-version"}),
         frozenset({"68559e99cc807c1eb7e9238fd43a15bba460eec2",
                    # v10.4.0: no change to the variables or PATH it sets
-                   "1db35dd8eee11c5894872e0b383ae6c406cf738d"}),
+                   "1db35dd8eee11c5894872e0b383ae6c406cf738d",
+                   # v10.4.2: the same variables and PATH entries in the CI logs of both pins
+                   "36300bab3f61b84e19f32b6bd26b7897f3c7e951"}),
         "the variables and PATH entries it sets, from its release notes or the 'Set UV_...' and "
         "'Added ... to the path' lines of a CI log, against SETUP_ENV"),
     "actions/setup-node": ActionSpec(
         "setup-node", frozenset({"node-version", "package-manager-cache"}),
-        frozenset({"949feb2413d6458794dcd2491c4babbbce0c15c1"}),
+        frozenset({"949feb2413d6458794dcd2491c4babbbce0c15c1",
+                   # v7.2.0: still sets no variable, only its PATH entry
+                   "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"}),
         "the PATH entry and any variable it sets, from its release notes or the env: block "
         "of the step after it in a CI log, against SETUP_ENV"),
     "actions/upload-artifact": ActionSpec(

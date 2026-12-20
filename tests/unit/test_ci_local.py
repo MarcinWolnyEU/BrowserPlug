@@ -17,6 +17,7 @@ import io
 import itertools
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -65,6 +66,15 @@ def git_bash_exists(monkeypatch):
     monkeypatch.setattr(cil, "find_git_bash",
                         lambda host: "bash.exe" if isinstance(host, FakeHost) and host.os == "Windows"
                         else real(host))
+
+
+@pytest.fixture(autouse=True)
+def the_command_line_sees_moved_pins(monkeypatch, tmp_path_factory):
+    """main() reads ci.yml with every pin moved, as after a Dependabot bump. A test that plans the
+    real workflow without --trust-actions then fails here, not on the next bump's pull request."""
+    moved = tmp_path_factory.mktemp("workflow") / "ci.yml"
+    moved.write_text(re.sub(r"(uses: [^@\s]+@)[0-9a-f]{40}", r"\g<1>" + "d" * 40, REAL_TEXT), encoding="utf-8")
+    monkeypatch.setattr(cil, "DEFAULT_WORKFLOW", moved)
 
 
 def real_plan(job, os_name="Linux", text=REAL_TEXT, **kwargs):
@@ -2201,7 +2211,8 @@ def test_a_dry_run_prints_the_hammer_selection_and_runs_nothing(tmp_path, repo, 
     assert cil.main([*common, "--hammer", "0", "--hammer-tests", "x.py"]) == 2
     assert cil.main([*common, "--hammer", "3", "--hammer-tests", "x.py", "--hammer-max-files", "0"]) == 2
     capsys.readouterr()
-    assert cil.main(["--dry-run", "--job", "build", "--hammer", "--hammer-tests", "x.py"]) == 2
+    assert cil.main(["--dry-run", "--job", "build", "--trust-actions", "--hammer",
+                     "--hammer-tests", "x.py"]) == 2
     assert "test step" in capsys.readouterr().err
 
 
