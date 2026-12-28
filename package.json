@@ -13,7 +13,7 @@
     "dev": "uv sync --script server/server.py --locked && uv sync --script tests/run.py --locked"
   },
   "devDependencies": {
-    "fast-check": "^4.10.2",
+    "fast-check": "^5.0.1",
     "jsdom": "^31.0.0"
   },
   "repository": {
